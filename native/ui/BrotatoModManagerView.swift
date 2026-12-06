@@ -299,7 +299,7 @@ public struct BrotatoHubSheetView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("屏幕比例与铺满模式（解决右侧留白）")
+                    Text("屏幕比例与铺满模式")
                     Picker("画面模式", selection: Binding(
                         get: { settingsStore.settings.stretchMode },
                         set: { settingsStore.setStretchMode($0) }
@@ -309,7 +309,17 @@ public struct BrotatoHubSheetView: View {
                         Text("宽屏扩展").tag(2)
                     }
                     .pickerStyle(.segmented)
-                    Text("「铺满全屏」无黑边无灰边；「居中 16:9」保持原始宽高比并两侧纯黑居中；「宽屏扩展」视野更宽但主菜单右侧会有留黑。")
+                    Text("「铺满全屏」铺满安全区无灰边；「居中 16:9」严格原始比例居中；「宽屏扩展」战斗视野更宽。")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("避让灵动岛 / 刘海安全区（推荐）", isOn: Binding(
+                        get: { settingsStore.settings.avoidDynamicIsland },
+                        set: { settingsStore.setAvoidDynamicIsland($0) }
+                    ))
+                    Text("开启后游戏画面自动避开左右灵动岛与圆角，左侧「开始/设置」与右侧按钮不会被灵动岛遮挡，边缘为 OLED 纯黑。")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                 }

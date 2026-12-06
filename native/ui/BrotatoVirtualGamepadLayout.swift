@@ -93,6 +93,7 @@ public struct BrotatoPersistedSettings: Codable {
     public var targetFPS: Int = 60                     // 60 or 120
     public var physicsInterpolationFor120: Bool = true // Smooth 2D interpolation at 120 FPS
     public var stretchMode: Int = 0                    // 0 = 铺满全屏(ignore), 1 = 居中16:9(keep), 2 = 宽屏扩展(expand)
+    public var avoidDynamicIsland: Bool = true         // Inset horizontally past Dynamic Island / Notch safe area
     public var dlcAbyssalEnabled: Bool = true          // DLC1 Abyssal Terrors (2868390)
     public var dlcPrimalEnabled: Bool = true           // DLC2 Primal Dread (4498220)
     public var hudOpacity: Double = 0.72
@@ -108,6 +109,7 @@ public struct BrotatoPersistedSettings: Codable {
         targetFPS = try c.decodeIfPresent(Int.self, forKey: .targetFPS) ?? 60
         physicsInterpolationFor120 = try c.decodeIfPresent(Bool.self, forKey: .physicsInterpolationFor120) ?? true
         stretchMode = try c.decodeIfPresent(Int.self, forKey: .stretchMode) ?? 0
+        avoidDynamicIsland = try c.decodeIfPresent(Bool.self, forKey: .avoidDynamicIsland) ?? true
         dlcAbyssalEnabled = try c.decodeIfPresent(Bool.self, forKey: .dlcAbyssalEnabled) ?? true
         dlcPrimalEnabled = try c.decodeIfPresent(Bool.self, forKey: .dlcPrimalEnabled) ?? true
         hudOpacity = try c.decodeIfPresent(Double.self, forKey: .hudOpacity) ?? 0.72
@@ -206,6 +208,12 @@ public final class BrotatoSettingsStore: ObservableObject {
         settings.stretchMode = clamped
         save()
         brotato_bridge_set_fullscreen_stretch(Int32(clamped))
+    }
+
+    public func setAvoidDynamicIsland(_ enabled: Bool) {
+        settings.avoidDynamicIsland = enabled
+        save()
+        brotato_bridge_set_avoid_safe_area(enabled ? 1 : 0)
     }
 
     public func setDlcEnabled(appId: UInt32, enabled: Bool) {

@@ -220,6 +220,7 @@ public final class BrotatoSwiftEntry: NSObject {
             "fps": NSNumber(value: s.targetFPS),
             "physicsInterp": NSNumber(value: s.physicsInterpolationFor120 ? 1 : 0),
             "stretchMode": NSNumber(value: s.stretchMode),
+            "avoidSafeArea": NSNumber(value: s.avoidDynamicIsland ? 1 : 0),
         ]
     }
 

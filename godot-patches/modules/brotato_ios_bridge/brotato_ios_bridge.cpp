@@ -10,9 +10,11 @@
 #include "scene/main/scene_tree.h"
 #include "servers/visual_server.h"
 
+#include <cmath>
 #include <vector>
 
 extern int g_brotato_fps_override;
+extern int g_brotato_avoid_safe_area;
 
 extern "C" {
 void brotato_native_apply_display_fps(int fps);
@@ -20,6 +22,8 @@ void brotato_native_mark_boot_healthy(void);
 void brotato_native_open_mod_manager(void);
 void brotato_native_open_workshop(const char *url_utf8);
 void brotato_native_get_initial_display_prefs(int *fps_out, int *physics_interp_out, int *fullscreen_expand_out);
+int brotato_native_get_initial_avoid_safe_area(void);
+void brotato_native_get_horizontal_safe_insets_px(float *left_px_out, float *right_px_out);
 }
 
 namespace {
@@ -31,6 +35,7 @@ enum QueuedOpType {
 	OP_FPS = 4,
 	OP_STRETCH = 5,
 	OP_DLC = 6,
+	OP_SAFE_AREA = 7,
 };
 
 struct QueuedOp {
@@ -48,6 +53,8 @@ static int g_current_stretch_mode = 0; // 0 = IGNORE (full-screen fill), 1 = KEE
 static uint64_t g_rendered_frames = 0;
 static bool g_boot_marked_healthy = false;
 static bool g_initial_prefs_applied = false;
+static float g_last_safe_l = -1.0f;
+static float g_last_safe_r = -1.0f;
 
 static void apply_fps_on_main_thread(int fps, bool phys_interp) {
 	int clamped = (fps >= 90) ? 120 : 60;
@@ -170,6 +177,15 @@ void brotato_bridge_set_fullscreen_stretch(int stretch_mode) {
 	push_op(op);
 }
 
+void brotato_bridge_set_avoid_safe_area(int enabled) {
+	QueuedOp op;
+	op.type = OP_SAFE_AREA;
+	op.a = enabled ? 1 : 0;
+	op.b = 0;
+	op.f = 0.0f;
+	push_op(op);
+}
+
 void brotato_bridge_set_dlc_enabled(unsigned int app_id, int enabled) {
 	QueuedOp op;
 	op.type = OP_DLC;
@@ -226,8 +242,18 @@ void brotato_bridge_on_frame_tick(void) {
 		g_initial_prefs_applied = true;
 		int fps = 60, interp = 1, stretch_mode = 0;
 		brotato_native_get_initial_display_prefs(&fps, &interp, &stretch_mode);
+		g_brotato_avoid_safe_area = brotato_native_get_initial_avoid_safe_area() ? 1 : 0;
+		brotato_native_get_horizontal_safe_insets_px(&g_last_safe_l, &g_last_safe_r);
 		apply_fps_on_main_thread(fps, interp != 0);
 		apply_stretch_on_main_thread(stretch_mode);
+	} else if (g_initial_prefs_applied && g_brotato_avoid_safe_area && (g_rendered_frames % 15 == 0)) {
+		float cur_l = 0.0f, cur_r = 0.0f;
+		brotato_native_get_horizontal_safe_insets_px(&cur_l, &cur_r);
+		if (std::fabs(cur_l - g_last_safe_l) > 0.5f || std::fabs(cur_r - g_last_safe_r) > 0.5f) {
+			g_last_safe_l = cur_l;
+			g_last_safe_r = cur_r;
+			apply_stretch_on_main_thread(g_current_stretch_mode);
+		}
 	}
 
 	std::vector<QueuedOp> local_ops;
@@ -279,6 +305,11 @@ void brotato_bridge_on_frame_tick(void) {
 			} break;
 			case OP_STRETCH: {
 				apply_stretch_on_main_thread(op.a);
+			} break;
+			case OP_SAFE_AREA: {
+				g_brotato_avoid_safe_area = op.a ? 1 : 0;
+				brotato_native_get_horizontal_safe_insets_px(&g_last_safe_l, &g_last_safe_r);
+				apply_stretch_on_main_thread(g_current_stretch_mode);
 			} break;
 			case OP_DLC: {
 				if (BrotatoSteamShim::get_singleton()) {

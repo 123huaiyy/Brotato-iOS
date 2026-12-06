@@ -15,6 +15,7 @@ void godot_ios_plugins_deinitialize() {}
 static Class g_brotato_hooked_delegate_cls = Nil;
 static BOOL g_brotato_orientation_observers_installed = NO;
 static __weak UIViewController *g_brotato_root_vc = nil;
+static __weak UIView *g_brotato_godot_view = nil;
 
 static UIInterfaceOrientationMask brotato_app_supported_orientations_imp(
     id self, SEL _cmd, UIApplication *application, UIWindow *window)
@@ -193,7 +194,11 @@ void brotato_native_preboot_prepare(const char *documents_dir_utf8,
 
 void brotato_native_attach_overlay(UIViewController *vc, UIView *godotView) {
     @autoreleasepool {
+        g_brotato_root_vc = vc;
+        g_brotato_godot_view = godotView;
         dispatch_async(dispatch_get_main_queue(), ^{
+            g_brotato_root_vc = vc;
+            g_brotato_godot_view = godotView;
             [BrotatoSwiftEntry attachOverlayToViewController:vc godotView:godotView];
         });
     }
@@ -233,6 +238,58 @@ void brotato_native_get_initial_display_prefs(int *fps_out, int *physics_interp_
         if (physics_interp_out) *physics_interp_out = [prefs[@"physicsInterp"] intValue];
         if (stretch_mode_out) *stretch_mode_out = [prefs[@"stretchMode"] intValue];
     }
+}
+
+int brotato_native_get_initial_avoid_safe_area(void) {
+    @autoreleasepool {
+        NSDictionary<NSString *, NSNumber *> *prefs = [BrotatoSwiftEntry initialDisplayPrefs];
+        NSNumber *v = prefs[@"avoidSafeArea"];
+        return v ? ([v intValue] ? 1 : 0) : 1;
+    }
+}
+
+void brotato_native_get_horizontal_safe_insets_px(float *left_px_out, float *right_px_out) {
+    static float s_cached_left_px = 0.0f;
+    static float s_cached_right_px = 0.0f;
+    if ([NSThread isMainThread]) {
+        @autoreleasepool {
+            CGFloat leftPt = 0.0;
+            CGFloat rightPt = 0.0;
+            CGFloat scale = [UIScreen mainScreen].nativeScale;
+            UIView *v = g_brotato_godot_view ?: g_brotato_root_vc.view;
+            if (v) {
+                if (v.contentScaleFactor > 0.0) {
+                    scale = v.contentScaleFactor;
+                }
+                UIEdgeInsets vi = v.safeAreaInsets;
+                leftPt = MAX(leftPt, vi.left);
+                rightPt = MAX(rightPt, vi.right);
+                if (v.window) {
+                    UIEdgeInsets wi = v.window.safeAreaInsets;
+                    leftPt = MAX(leftPt, wi.left);
+                    rightPt = MAX(rightPt, wi.right);
+                }
+            }
+            if (leftPt <= 0.0 && rightPt <= 0.0) {
+                for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+                    if ([s isKindOfClass:[UIWindowScene class]]) {
+                        UIWindowScene *ws = (UIWindowScene *)s;
+                        for (UIWindow *w in ws.windows) {
+                            UIEdgeInsets wi = w.safeAreaInsets;
+                            leftPt = MAX(leftPt, wi.left);
+                            rightPt = MAX(rightPt, wi.right);
+                        }
+                    }
+                }
+            }
+            // Keep Dynamic Island / Notch avoidance symmetric across left & right edges in landscape
+            CGFloat symPt = MAX(leftPt, rightPt);
+            s_cached_left_px = (float)(symPt * scale);
+            s_cached_right_px = (float)(symPt * scale);
+        }
+    }
+    if (left_px_out) *left_px_out = s_cached_left_px;
+    if (right_px_out) *right_px_out = s_cached_right_px;
 }
 
 void brotato_native_get_dlc_flags(int *abyssal_out, int *primal_out) {

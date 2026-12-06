@@ -522,7 +522,9 @@ extern "C" void brotato_native_request_landscape(UIViewController *vc);
 extern "C" {
 void brotato_native_preboot_prepare(const char *documents_dir_utf8, char *active_mods_dir_out, int active_mods_dir_len, char *configs_dir_out, int configs_dir_len);
 void brotato_native_get_initial_display_prefs(int *fps_out, int *physics_interp_out, int *fullscreen_expand_out);
-}""",
+int brotato_native_get_initial_avoid_safe_area(void);
+}
+extern int g_brotato_avoid_safe_area;""",
         "godot_iphone.mm: include ProjectSettings & native preboot declarations",
     )
 
@@ -601,10 +603,105 @@ void brotato_native_get_initial_display_prefs(int *fps_out, int *physics_interp_
 \t\t}
 \t\tint init_fps = 60, init_interp = 1, init_stretch = 0;
 \t\tbrotato_native_get_initial_display_prefs(&init_fps, &init_interp, &init_stretch);
+\t\tg_brotato_avoid_safe_area = brotato_native_get_initial_avoid_safe_area() ? 1 : 0;
 \t\tconst char *aspect_str = (init_stretch == 1) ? "keep" : ((init_stretch == 2) ? "expand" : "ignore");
 \t\tps->set("display/window/stretch/aspect", aspect_str);
 \t}""",
         "godot_iphone.mm: inject preboot AutoCompat, main-pack, mods-path, and iOS settings",
+    )
+
+
+def patch_scene_tree_safe_area(godot_root: Path) -> None:
+    """Inset root viewport horizontally by iOS safeAreaInsets (Dynamic Island / Notch) when enabled."""
+    st = godot_root / "scene" / "main" / "scene_tree.cpp"
+    replace_once(
+        st,
+        """void SceneTree::_update_root_rect() {
+\tif (stretch_mode == STRETCH_MODE_DISABLED) {
+\t\t_update_font_oversampling(stretch_scale);
+\t\troot->set_size(last_screen_size.floor());
+\t\troot->set_attach_to_screen_rect(Rect2(Point2(), last_screen_size));
+\t\troot->set_size_override_stretch(true);
+\t\troot->set_size_override(true, (last_screen_size / stretch_scale).floor());
+\t\troot->update_canvas_items();
+\t\treturn; //user will take care
+\t}
+
+\t//actual screen video mode
+\tSize2 video_mode = OS::get_singleton()->get_window_size();
+\tSize2 desired_res = stretch_min;""",
+        """int g_brotato_avoid_safe_area = 1;
+extern "C" void brotato_native_get_horizontal_safe_insets_px(float *left_px_out, float *right_px_out);
+
+void SceneTree::_update_root_rect() {
+\tif (stretch_mode == STRETCH_MODE_DISABLED) {
+\t\t_update_font_oversampling(stretch_scale);
+\t\troot->set_size(last_screen_size.floor());
+\t\troot->set_attach_to_screen_rect(Rect2(Point2(), last_screen_size));
+\t\troot->set_size_override_stretch(true);
+\t\troot->set_size_override(true, (last_screen_size / stretch_scale).floor());
+\t\troot->update_canvas_items();
+\t\treturn; //user will take care
+\t}
+
+\t//actual screen video mode (inset horizontally for Dynamic Island / Notch when enabled)
+\tSize2 raw_video_mode = OS::get_singleton()->get_window_size();
+\tfloat safe_l = 0.0f;
+\tfloat safe_r = 0.0f;
+\tif (g_brotato_avoid_safe_area && raw_video_mode.x > raw_video_mode.y) {
+\t\tbrotato_native_get_horizontal_safe_insets_px(&safe_l, &safe_r);
+\t\tif (safe_l < 0.0f) {
+\t\t\tsafe_l = 0.0f;
+\t\t}
+\t\tif (safe_r < 0.0f) {
+\t\t\tsafe_r = 0.0f;
+\t\t}
+\t\tif (safe_l + safe_r > raw_video_mode.x * 0.45f) {
+\t\t\tsafe_l = 0.0f;
+\t\t\tsafe_r = 0.0f;
+\t\t}
+\t\tsafe_l = Math::round(safe_l);
+\t\tsafe_r = Math::round(safe_r);
+\t}
+\tSize2 video_mode(MAX(1.0f, raw_video_mode.x - safe_l - safe_r), raw_video_mode.y);
+\tSize2 desired_res = stretch_min;""",
+        "scene_tree.cpp: compute usable landscape rect avoiding Dynamic Island / Notch safe area",
+    )
+
+    replace_once(
+        st,
+        """\tSize2 margin;
+\tSize2 offset;
+\t//black bars and margin
+\tif (stretch_aspect != STRETCH_ASPECT_EXPAND && screen_size.x < video_mode.x) {
+\t\tmargin.x = Math::round((video_mode.x - screen_size.x) / 2.0);
+\t\tVisualServer::get_singleton()->black_bars_set_margins(margin.x, 0, margin.x, 0);
+\t\toffset.x = Math::round(margin.x * viewport_size.y / screen_size.y);
+\t} else if (stretch_aspect != STRETCH_ASPECT_EXPAND && screen_size.y < video_mode.y) {
+\t\tmargin.y = Math::round((video_mode.y - screen_size.y) / 2.0);
+\t\tVisualServer::get_singleton()->black_bars_set_margins(0, margin.y, 0, margin.y);
+\t\toffset.y = Math::round(margin.y * viewport_size.x / screen_size.x);
+\t} else {
+\t\tVisualServer::get_singleton()->black_bars_set_margins(0, 0, 0, 0);
+\t}""",
+        """\tSize2 margin(safe_l, 0);
+\tfloat margin_r = safe_r;
+\tfloat margin_b = 0;
+\t//black bars and margin (includes safe-area insets + optional aspect letterbox)
+\tif (stretch_aspect != STRETCH_ASPECT_EXPAND && screen_size.x < video_mode.x) {
+\t\tfloat extra_x = Math::round((video_mode.x - screen_size.x) / 2.0);
+\t\tmargin.x = safe_l + extra_x;
+\t\tmargin_r = MAX(0.0f, raw_video_mode.x - screen_size.x - margin.x);
+\t} else if (stretch_aspect != STRETCH_ASPECT_EXPAND && screen_size.y < video_mode.y) {
+\t\tmargin.y = Math::round((video_mode.y - screen_size.y) / 2.0);
+\t\tmargin_b = MAX(0.0f, raw_video_mode.y - screen_size.y - margin.y);
+\t}
+\tVisualServer::get_singleton()->black_bars_set_margins(
+\t\t\t(int)Math::round(margin.x),
+\t\t\t(int)Math::round(margin.y),
+\t\t\t(int)Math::round(margin_r),
+\t\t\t(int)Math::round(margin_b));""",
+        "scene_tree.cpp: apply safe-area + aspect black bar margins cleanly",
     )
 
 
@@ -620,6 +717,7 @@ def main() -> int:
     patch_project_settings(godot_root)
     patch_file_access_pack(godot_root)
     patch_engine_fps(godot_root)
+    patch_scene_tree_safe_area(godot_root)
     patch_ios_platform(godot_root)
     print("All Brotato-iOS Godot 3.x patches applied cleanly!")
     return 0
