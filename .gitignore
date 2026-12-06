@@ -1,0 +1,9 @@
+work/
+out/
+dist/
+*.ipa
+*.pck
+*.zip
+*.o
+*.a
+.DS_Store

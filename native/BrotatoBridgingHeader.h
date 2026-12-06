@@ -1,0 +1,7 @@
+#import "BrotatoNativeBridge.h"
+#import "BrotatoZipArchive.h"
+#import "BrotatoStexTranscoder.h"
+#import "SVDownloader.h"
+#import "workshop/SwiftSteam/chunk_zip.h"
+#import "workshop/SwiftSteam/lzma_shim.h"
+#import "workshop/SwiftSteam/zstd_edu.h"

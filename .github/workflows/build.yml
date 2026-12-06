@@ -1,0 +1,60 @@
+name: Build Brotato-iOS (Godot 3.7.dev Native)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GODOT_SHA: c27334b08d6365a4e9c3edd0371e0e7ddd2d8f99
+
+jobs:
+  autocompat-tests:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run BrotatoAutoCompat + ZipArchive + S3TC StexTranscoder tests
+        run: bash scripts/test_autocompat_host.sh
+
+  godot-ios:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: work/godot-out
+          key: godot-37dev-ios-arm64-${{ env.GODOT_SHA }}-${{ hashFiles('godot-patches/**') }}
+      - name: Install scons
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: brew install scons
+      - name: Build patched Godot 3.7.dev iOS arm64 static library
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: bash scripts/build_godot_ios.sh work/godot-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: godot-37dev-ios-arm64
+          path: work/godot-out/
+          retention-days: 7
+
+  package-shell-ipa:
+    needs: [autocompat-tests, godot-ios]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: godot-37dev-ios-arm64
+          path: work/godot-out
+      - name: Compile SwiftUI + SwiftSteam + AutoCompat and link Brotato-iOS-Shell-unsigned.ipa
+        run: bash scripts/build_ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Brotato-iOS-Shell-unsigned
+          path: out/Brotato-iOS-Shell-unsigned.ipa
+          retention-days: 14
