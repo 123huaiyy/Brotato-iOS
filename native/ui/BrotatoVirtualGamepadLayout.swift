@@ -10,19 +10,31 @@ public enum BrotatoControlKind: String, Codable, CaseIterable {
 }
 
 public enum BrotatoKeyAction: String, Codable, CaseIterable {
-    case pause = "pause"       // Esc (16777217)
-    case confirm = "confirm"   // Enter (16777221)
-    case cancel = "cancel"     // Esc / Back
-    case banLock = "ban_lock"  // X / ui_ban (Joypad button 2)
-    case modMenuF1 = "mod_f1"  // F1 (16777244)
-    case modMenuTab = "mod_tab"// Tab (16777218)
+    case pause = "pause"           // Esc (16777217) + Joy Start (11) -> ui_pause
+    case confirm = "confirm"       // Enter (16777221) + Joy A (0)    -> ui_accept
+    case selectLock = "select_lock"// E (69) + Joy X (2)              -> ui_select (锁定/选装备/Mod交互)
+    case rerollInfo = "reroll_info"// F (70) + Joy Y (3)              -> ui_info (商店刷新/详情)
+    case banLock = "ban_lock"      // R (82) + Joy B (1)              -> ui_ban + ui_cancel (禁用/返回)
+    case cancel = "cancel"         // Esc (16777217) + Joy B (1)      -> ui_cancel (取消/返回)
+    case leftPage = "left_page"    // Joy LB (4)                      -> ltrigger (左切页)
+    case rightPage = "right_page"  // Joy RB (5)                      -> rtrigger (右切页)
+    case skillSpace = "skill_space"// Space (32)                      -> 冲刺/主动技能 Mod / 确认
+    case modKeyQ = "mod_q"         // Q (81)                          -> Mod 技能快捷键
+    case modMenuF1 = "mod_f1"      // F1 (16777244)                   -> Mod 菜单
+    case modMenuTab = "mod_tab"    // Tab (16777218)                  -> Mod 面板
 
     public var label: String {
         switch self {
         case .pause: return "暂停"
         case .confirm: return "确认"
+        case .selectLock: return "锁定"
+        case .rerollInfo: return "刷新"
+        case .banLock: return "禁用"
         case .cancel: return "返回"
-        case .banLock: return "锁/禁"
+        case .leftPage: return "L 上页"
+        case .rightPage: return "R 下页"
+        case .skillSpace: return "技能"
+        case .modKeyQ: return "Q"
         case .modMenuF1: return "F1"
         case .modMenuTab: return "Tab"
         }
@@ -32,10 +44,33 @@ public enum BrotatoKeyAction: String, Codable, CaseIterable {
         switch self {
         case .pause: return "pause.fill"
         case .confirm: return "checkmark"
-        case .cancel: return "xmark"
-        case .banLock: return "lock.fill"
+        case .selectLock: return "lock.fill"
+        case .rerollInfo: return "arrow.clockwise"
+        case .banLock: return "nosign"
+        case .cancel: return "arrow.uturn.backward"
+        case .leftPage: return "chevron.left"
+        case .rightPage: return "chevron.right"
+        case .skillSpace: return "bolt.fill"
+        case .modKeyQ: return "sparkles"
         case .modMenuF1: return "wrench.and.screwdriver"
         case .modMenuTab: return "rectangle.grid.2x2"
+        }
+    }
+
+    public var accentColor: Color {
+        switch self {
+        case .confirm:
+            return Color(red: 0.48, green: 0.90, blue: 0.62)
+        case .selectLock:
+            return Color(red: 0.96, green: 0.80, blue: 0.36)
+        case .rerollInfo:
+            return Color(red: 0.46, green: 0.80, blue: 0.98)
+        case .banLock, .cancel:
+            return Color(red: 0.96, green: 0.48, blue: 0.46)
+        case .skillSpace, .modKeyQ:
+            return Color(red: 0.78, green: 0.60, blue: 0.98)
+        default:
+            return Color(red: 0.95, green: 0.85, blue: 0.62)
         }
     }
 
@@ -43,17 +78,35 @@ public enum BrotatoKeyAction: String, Codable, CaseIterable {
         let flag: Int32 = pressed ? 1 : 0
         switch self {
         case .pause:
-            brotato_bridge_inject_key(16777217, flag) // KEY_ESCAPE
+            brotato_bridge_inject_key(16777217, flag)    // KEY_ESCAPE -> ui_pause
+            brotato_bridge_inject_joy_button(0, 11, flag)// JOY_START -> ui_pause
         case .confirm:
-            brotato_bridge_inject_key(16777221, flag) // KEY_ENTER
-        case .cancel:
-            brotato_bridge_inject_key(16777217, flag) // KEY_ESCAPE
+            brotato_bridge_inject_key(16777221, flag)    // KEY_ENTER -> ui_accept
+            brotato_bridge_inject_joy_button(0, 0, flag) // JOY_A -> ui_accept
+        case .selectLock:
+            brotato_bridge_inject_key(69, flag)          // KEY_E -> ui_select
+            brotato_bridge_inject_joy_button(0, 2, flag) // JOY_X -> ui_select
+        case .rerollInfo:
+            brotato_bridge_inject_key(70, flag)          // KEY_F -> ui_info (shop reroll / info)
+            brotato_bridge_inject_joy_button(0, 3, flag) // JOY_Y -> ui_info
         case .banLock:
-            brotato_bridge_inject_joy_button(0, 2, flag) // JOY_XBOX_X (ui_ban)
+            brotato_bridge_inject_key(82, flag)          // KEY_R -> ui_ban
+            brotato_bridge_inject_joy_button(0, 1, flag) // JOY_B -> ui_ban + ui_cancel
+        case .cancel:
+            brotato_bridge_inject_key(16777217, flag)    // KEY_ESCAPE -> ui_cancel
+            brotato_bridge_inject_joy_button(0, 1, flag) // JOY_B -> ui_cancel
+        case .leftPage:
+            brotato_bridge_inject_joy_button(0, 4, flag) // JOY_LB -> ltrigger
+        case .rightPage:
+            brotato_bridge_inject_joy_button(0, 5, flag) // JOY_RB -> rtrigger
+        case .skillSpace:
+            brotato_bridge_inject_key(32, flag)          // KEY_SPACE
+        case .modKeyQ:
+            brotato_bridge_inject_key(81, flag)          // KEY_Q
         case .modMenuF1:
-            brotato_bridge_inject_key(16777244, flag) // KEY_F1
+            brotato_bridge_inject_key(16777244, flag)    // KEY_F1
         case .modMenuTab:
-            brotato_bridge_inject_key(16777218, flag) // KEY_TAB
+            brotato_bridge_inject_key(16777218, flag)    // KEY_TAB
         }
     }
 }
@@ -75,21 +128,33 @@ public struct BrotatoVirtualControlItem: Codable, Identifiable, Equatable {
 }
 
 public enum BrotatoLayoutPreset: String, CaseIterable, Identifiable {
+    case fullCombat = "full_combat"
     case minimalist = "minimalist"
-    case twinStick = "twin_stick"
     case modShortcuts = "mod_shortcuts"
 
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .minimalist: return "简约单摇杆（推荐）"
-        case .twinStick: return "双摇杆（手动瞄准）"
-        case .modShortcuts: return "简约 + Mod 快捷键"
+        case .fullCombat: return "完整双摇杆 + 商店全按键（推荐）"
+        case .minimalist: return "极简自动攻击（单摇杆）"
+        case .modShortcuts: return "完整双摇杆 + Mod 扩展键"
+        }
+    }
+
+    public var shortTitle: String {
+        switch self {
+        case .fullCombat: return "全按键双摇杆"
+        case .minimalist: return "极简单摇杆"
+        case .modShortcuts: return "Mod 扩展"
         }
     }
 }
 
 public struct BrotatoPersistedSettings: Codable {
+    public static let currentLayoutVersion = 2
+
+    public var layoutVersion: Int = BrotatoPersistedSettings.currentLayoutVersion
+    public var activePresetRaw: String = BrotatoLayoutPreset.fullCombat.rawValue
     public var targetFPS: Int = 60                     // 60 or 120
     public var physicsInterpolationFor120: Bool = true // Smooth 2D interpolation at 120 FPS
     public var stretchMode: Int = 0                    // 0 = 铺满全屏(ignore), 1 = 居中16:9(keep), 2 = 宽屏扩展(expand)
@@ -100,12 +165,14 @@ public struct BrotatoPersistedSettings: Codable {
     public var hudScale: Double = 1.0
     public var floatingJoystick: Bool = false          // Fixed vs dynamic floating stick
     public var nexusApiKey: String = ""
-    public var controls: [BrotatoVirtualControlItem] = BrotatoSettingsStore.defaultControls(preset: .minimalist)
+    public var controls: [BrotatoVirtualControlItem] = BrotatoSettingsStore.defaultControls(preset: .fullCombat)
 
     public init() {}
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        layoutVersion = try c.decodeIfPresent(Int.self, forKey: .layoutVersion) ?? 1
+        activePresetRaw = try c.decodeIfPresent(String.self, forKey: .activePresetRaw) ?? BrotatoLayoutPreset.fullCombat.rawValue
         targetFPS = try c.decodeIfPresent(Int.self, forKey: .targetFPS) ?? 60
         physicsInterpolationFor120 = try c.decodeIfPresent(Bool.self, forKey: .physicsInterpolationFor120) ?? true
         stretchMode = try c.decodeIfPresent(Int.self, forKey: .stretchMode) ?? 0
@@ -116,7 +183,7 @@ public struct BrotatoPersistedSettings: Codable {
         hudScale = try c.decodeIfPresent(Double.self, forKey: .hudScale) ?? 1.0
         floatingJoystick = try c.decodeIfPresent(Bool.self, forKey: .floatingJoystick) ?? false
         nexusApiKey = try c.decodeIfPresent(String.self, forKey: .nexusApiKey) ?? ""
-        controls = try c.decodeIfPresent([BrotatoVirtualControlItem].self, forKey: .controls) ?? BrotatoSettingsStore.defaultControls(preset: .minimalist)
+        controls = try c.decodeIfPresent([BrotatoVirtualControlItem].self, forKey: .controls) ?? BrotatoSettingsStore.defaultControls(preset: .fullCombat)
     }
 }
 
@@ -136,45 +203,72 @@ public final class BrotatoSettingsStore: ObservableObject {
 
     public static func defaultControls(preset: BrotatoLayoutPreset) -> [BrotatoVirtualControlItem] {
         switch preset {
+        case .fullCombat:
+            return [
+                BrotatoVirtualControlItem(id: "move_stick", kind: .moveJoystick, action: nil, label: "移动", normX: 0.15, normY: 0.72, scale: 1.0, opacityScale: 1.0, visible: true),
+                BrotatoVirtualControlItem(id: "aim_stick", kind: .aimJoystick, action: nil, label: "攻击/瞄准", normX: 0.82, normY: 0.73, scale: 1.0, opacityScale: 1.0, visible: true),
+                BrotatoVirtualControlItem(id: "btn_confirm", kind: .button, action: .confirm, label: "确认", normX: 0.70, normY: 0.83, scale: 0.82, opacityScale: 0.94, visible: true),
+                BrotatoVirtualControlItem(id: "btn_select", kind: .button, action: .selectLock, label: "锁定", normX: 0.69, normY: 0.64, scale: 0.78, opacityScale: 0.90, visible: true),
+                BrotatoVirtualControlItem(id: "btn_info", kind: .button, action: .rerollInfo, label: "刷新", normX: 0.75, normY: 0.49, scale: 0.78, opacityScale: 0.90, visible: true),
+                BrotatoVirtualControlItem(id: "btn_ban", kind: .button, action: .banLock, label: "禁用/返", normX: 0.85, normY: 0.46, scale: 0.78, opacityScale: 0.90, visible: true),
+                BrotatoVirtualControlItem(id: "btn_l", kind: .button, action: .leftPage, label: "L 上页", normX: 0.13, normY: 0.18, scale: 0.72, opacityScale: 0.84, visible: true),
+                BrotatoVirtualControlItem(id: "btn_r", kind: .button, action: .rightPage, label: "R 下页", normX: 0.83, normY: 0.18, scale: 0.72, opacityScale: 0.84, visible: true),
+                BrotatoVirtualControlItem(id: "btn_pause", kind: .button, action: .pause, label: "暂停", normX: 0.76, normY: 0.18, scale: 0.72, opacityScale: 0.86, visible: true),
+                BrotatoVirtualControlItem(id: "btn_space", kind: .button, action: .skillSpace, label: "技能", normX: 0.61, normY: 0.78, scale: 0.76, opacityScale: 0.88, visible: false),
+                BrotatoVirtualControlItem(id: "btn_q", kind: .button, action: .modKeyQ, label: "Q", normX: 0.61, normY: 0.61, scale: 0.74, opacityScale: 0.86, visible: false),
+                BrotatoVirtualControlItem(id: "btn_f1", kind: .button, action: .modMenuF1, label: "F1", normX: 0.68, normY: 0.18, scale: 0.70, opacityScale: 0.84, visible: false),
+                BrotatoVirtualControlItem(id: "btn_tab", kind: .button, action: .modMenuTab, label: "Tab", normX: 0.61, normY: 0.18, scale: 0.70, opacityScale: 0.84, visible: false),
+            ]
         case .minimalist:
             return [
-                BrotatoVirtualControlItem(id: "move_stick", kind: .moveJoystick, action: nil, label: "移动", normX: 0.14, normY: 0.74, scale: 1.0, opacityScale: 1.0, visible: true),
-                BrotatoVirtualControlItem(id: "btn_confirm", kind: .button, action: .confirm, label: "确认", normX: 0.87, normY: 0.78, scale: 0.92, opacityScale: 0.92, visible: true),
-                BrotatoVirtualControlItem(id: "btn_pause", kind: .button, action: .pause, label: "暂停", normX: 0.92, normY: 0.62, scale: 0.82, opacityScale: 0.85, visible: true),
-                BrotatoVirtualControlItem(id: "aim_stick", kind: .aimJoystick, action: nil, label: "瞄准", normX: 0.84, normY: 0.74, scale: 0.95, opacityScale: 0.95, visible: false),
-                BrotatoVirtualControlItem(id: "btn_f1", kind: .button, action: .modMenuF1, label: "F1", normX: 0.80, normY: 0.86, scale: 0.74, opacityScale: 0.85, visible: false),
-                BrotatoVirtualControlItem(id: "btn_tab", kind: .button, action: .modMenuTab, label: "Tab", normX: 0.72, normY: 0.86, scale: 0.74, opacityScale: 0.85, visible: false),
-            ]
-        case .twinStick:
-            return [
-                BrotatoVirtualControlItem(id: "move_stick", kind: .moveJoystick, action: nil, label: "移动", normX: 0.14, normY: 0.74, scale: 1.0, opacityScale: 1.0, visible: true),
-                BrotatoVirtualControlItem(id: "aim_stick", kind: .aimJoystick, action: nil, label: "瞄准", normX: 0.85, normY: 0.74, scale: 0.95, opacityScale: 0.95, visible: true),
-                BrotatoVirtualControlItem(id: "btn_pause", kind: .button, action: .pause, label: "暂停", normX: 0.92, normY: 0.50, scale: 0.80, opacityScale: 0.85, visible: true),
-                BrotatoVirtualControlItem(id: "btn_confirm", kind: .button, action: .confirm, label: "确认", normX: 0.73, normY: 0.84, scale: 0.82, opacityScale: 0.88, visible: true),
-                BrotatoVirtualControlItem(id: "btn_f1", kind: .button, action: .modMenuF1, label: "F1", normX: 0.64, normY: 0.86, scale: 0.74, opacityScale: 0.85, visible: false),
-                BrotatoVirtualControlItem(id: "btn_tab", kind: .button, action: .modMenuTab, label: "Tab", normX: 0.56, normY: 0.86, scale: 0.74, opacityScale: 0.85, visible: false),
+                BrotatoVirtualControlItem(id: "move_stick", kind: .moveJoystick, action: nil, label: "移动", normX: 0.15, normY: 0.72, scale: 1.0, opacityScale: 1.0, visible: true),
+                BrotatoVirtualControlItem(id: "aim_stick", kind: .aimJoystick, action: nil, label: "攻击/瞄准", normX: 0.82, normY: 0.73, scale: 1.0, opacityScale: 1.0, visible: false),
+                BrotatoVirtualControlItem(id: "btn_confirm", kind: .button, action: .confirm, label: "确认", normX: 0.83, normY: 0.78, scale: 0.90, opacityScale: 0.92, visible: true),
+                BrotatoVirtualControlItem(id: "btn_select", kind: .button, action: .selectLock, label: "锁定", normX: 0.75, normY: 0.66, scale: 0.78, opacityScale: 0.88, visible: true),
+                BrotatoVirtualControlItem(id: "btn_info", kind: .button, action: .rerollInfo, label: "刷新", normX: 0.84, normY: 0.56, scale: 0.78, opacityScale: 0.88, visible: true),
+                BrotatoVirtualControlItem(id: "btn_ban", kind: .button, action: .banLock, label: "禁用/返", normX: 0.74, normY: 0.84, scale: 0.78, opacityScale: 0.88, visible: false),
+                BrotatoVirtualControlItem(id: "btn_l", kind: .button, action: .leftPage, label: "L 上页", normX: 0.13, normY: 0.18, scale: 0.72, opacityScale: 0.82, visible: false),
+                BrotatoVirtualControlItem(id: "btn_r", kind: .button, action: .rightPage, label: "R 下页", normX: 0.83, normY: 0.18, scale: 0.72, opacityScale: 0.82, visible: false),
+                BrotatoVirtualControlItem(id: "btn_pause", kind: .button, action: .pause, label: "暂停", normX: 0.76, normY: 0.18, scale: 0.74, opacityScale: 0.85, visible: true),
+                BrotatoVirtualControlItem(id: "btn_space", kind: .button, action: .skillSpace, label: "技能", normX: 0.65, normY: 0.78, scale: 0.76, opacityScale: 0.86, visible: false),
+                BrotatoVirtualControlItem(id: "btn_q", kind: .button, action: .modKeyQ, label: "Q", normX: 0.65, normY: 0.62, scale: 0.74, opacityScale: 0.86, visible: false),
+                BrotatoVirtualControlItem(id: "btn_f1", kind: .button, action: .modMenuF1, label: "F1", normX: 0.68, normY: 0.18, scale: 0.70, opacityScale: 0.84, visible: false),
+                BrotatoVirtualControlItem(id: "btn_tab", kind: .button, action: .modMenuTab, label: "Tab", normX: 0.61, normY: 0.18, scale: 0.70, opacityScale: 0.84, visible: false),
             ]
         case .modShortcuts:
             return [
-                BrotatoVirtualControlItem(id: "move_stick", kind: .moveJoystick, action: nil, label: "移动", normX: 0.14, normY: 0.74, scale: 1.0, opacityScale: 1.0, visible: true),
-                BrotatoVirtualControlItem(id: "btn_confirm", kind: .button, action: .confirm, label: "确认", normX: 0.88, normY: 0.78, scale: 0.90, opacityScale: 0.92, visible: true),
-                BrotatoVirtualControlItem(id: "btn_pause", kind: .button, action: .pause, label: "暂停", normX: 0.92, normY: 0.62, scale: 0.82, opacityScale: 0.85, visible: true),
-                BrotatoVirtualControlItem(id: "btn_f1", kind: .button, action: .modMenuF1, label: "F1", normX: 0.78, normY: 0.84, scale: 0.76, opacityScale: 0.88, visible: true),
-                BrotatoVirtualControlItem(id: "btn_tab", kind: .button, action: .modMenuTab, label: "Tab", normX: 0.70, normY: 0.84, scale: 0.76, opacityScale: 0.88, visible: true),
-                BrotatoVirtualControlItem(id: "aim_stick", kind: .aimJoystick, action: nil, label: "瞄准", normX: 0.84, normY: 0.74, scale: 0.95, opacityScale: 0.95, visible: false),
+                BrotatoVirtualControlItem(id: "move_stick", kind: .moveJoystick, action: nil, label: "移动", normX: 0.15, normY: 0.72, scale: 1.0, opacityScale: 1.0, visible: true),
+                BrotatoVirtualControlItem(id: "aim_stick", kind: .aimJoystick, action: nil, label: "攻击/瞄准", normX: 0.82, normY: 0.73, scale: 1.0, opacityScale: 1.0, visible: true),
+                BrotatoVirtualControlItem(id: "btn_confirm", kind: .button, action: .confirm, label: "确认", normX: 0.70, normY: 0.83, scale: 0.82, opacityScale: 0.94, visible: true),
+                BrotatoVirtualControlItem(id: "btn_select", kind: .button, action: .selectLock, label: "锁定", normX: 0.69, normY: 0.64, scale: 0.78, opacityScale: 0.90, visible: true),
+                BrotatoVirtualControlItem(id: "btn_info", kind: .button, action: .rerollInfo, label: "刷新", normX: 0.75, normY: 0.49, scale: 0.78, opacityScale: 0.90, visible: true),
+                BrotatoVirtualControlItem(id: "btn_ban", kind: .button, action: .banLock, label: "禁用/返", normX: 0.85, normY: 0.46, scale: 0.78, opacityScale: 0.90, visible: true),
+                BrotatoVirtualControlItem(id: "btn_l", kind: .button, action: .leftPage, label: "L 上页", normX: 0.13, normY: 0.18, scale: 0.72, opacityScale: 0.84, visible: true),
+                BrotatoVirtualControlItem(id: "btn_r", kind: .button, action: .rightPage, label: "R 下页", normX: 0.83, normY: 0.18, scale: 0.72, opacityScale: 0.84, visible: true),
+                BrotatoVirtualControlItem(id: "btn_pause", kind: .button, action: .pause, label: "暂停", normX: 0.76, normY: 0.18, scale: 0.72, opacityScale: 0.86, visible: true),
+                BrotatoVirtualControlItem(id: "btn_space", kind: .button, action: .skillSpace, label: "技能", normX: 0.61, normY: 0.78, scale: 0.76, opacityScale: 0.90, visible: true),
+                BrotatoVirtualControlItem(id: "btn_q", kind: .button, action: .modKeyQ, label: "Q", normX: 0.61, normY: 0.61, scale: 0.74, opacityScale: 0.88, visible: true),
+                BrotatoVirtualControlItem(id: "btn_f1", kind: .button, action: .modMenuF1, label: "F1", normX: 0.68, normY: 0.18, scale: 0.70, opacityScale: 0.86, visible: true),
+                BrotatoVirtualControlItem(id: "btn_tab", kind: .button, action: .modMenuTab, label: "Tab", normX: 0.61, normY: 0.18, scale: 0.70, opacityScale: 0.86, visible: true),
             ]
         }
     }
 
     public func load() {
         guard let data = try? Data(contentsOf: settingsURL),
-              let decoded = try? JSONDecoder().decode(BrotatoPersistedSettings.self, from: data) else {
+              var decoded = try? JSONDecoder().decode(BrotatoPersistedSettings.self, from: data) else {
+            return
+        }
+        // Automatically migrate v1 minimalist 3-button layout to v2 full combat + attack stick layout
+        if decoded.layoutVersion < BrotatoPersistedSettings.currentLayoutVersion || decoded.controls.isEmpty {
+            decoded.layoutVersion = BrotatoPersistedSettings.currentLayoutVersion
+            decoded.activePresetRaw = BrotatoLayoutPreset.fullCombat.rawValue
+            decoded.controls = Self.defaultControls(preset: .fullCombat)
+            settings = decoded
+            save()
             return
         }
         settings = decoded
-        if settings.controls.isEmpty {
-            settings.controls = Self.defaultControls(preset: .minimalist)
-        }
     }
 
     public func save() {
@@ -186,6 +280,8 @@ public final class BrotatoSettingsStore: ObservableObject {
     }
 
     public func applyPreset(_ preset: BrotatoLayoutPreset) {
+        settings.layoutVersion = BrotatoPersistedSettings.currentLayoutVersion
+        settings.activePresetRaw = preset.rawValue
         settings.controls = Self.defaultControls(preset: preset)
         save()
     }

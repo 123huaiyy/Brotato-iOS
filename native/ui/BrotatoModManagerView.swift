@@ -327,7 +327,7 @@ public struct BrotatoHubSheetView: View {
 
             Section("简约触控按键（星露谷同款风格）") {
                 Picker("快捷布局预设", selection: Binding(
-                    get: { BrotatoLayoutPreset.minimalist },
+                    get: { BrotatoLayoutPreset(rawValue: settingsStore.settings.activePresetRaw) ?? .fullCombat },
                     set: { settingsStore.applyPreset($0) }
                 )) {
                     ForEach(BrotatoLayoutPreset.allCases) { p in

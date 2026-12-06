@@ -168,6 +168,13 @@ struct BrotatoRootOverlayView: View {
 
 // MARK: - Minimalist Virtual Joystick & Action Button
 
+// Tracks latest non-zero movement direction so pressing the Attack/Aim stick
+// without dragging immediately fires along the player's facing vector.
+private final class BrotatoStickTracker {
+    static var lastMoveX: Float = 1.0
+    static var lastMoveY: Float = 0.0
+}
+
 private struct BrotatoLiveControlView: View {
     let item: BrotatoVirtualControlItem
     let globalScale: CGFloat
@@ -176,9 +183,21 @@ private struct BrotatoLiveControlView: View {
         let s = max(0.6, min(1.6, CGFloat(item.scale) * globalScale))
         switch item.kind {
         case .moveJoystick:
-            BrotatoAnalogStickView(radius: 50 * s, axisX: 0, axisY: 1, accent: Color(red: 0.96, green: 0.84, blue: 0.56))
+            BrotatoAnalogStickView(
+                radius: 50 * s,
+                axisX: 0,
+                axisY: 1,
+                accent: Color(red: 0.96, green: 0.84, blue: 0.56),
+                isAttackAimStick: false
+            )
         case .aimJoystick:
-            BrotatoAnalogStickView(radius: 50 * s, axisX: 2, axisY: 3, accent: Color(red: 0.98, green: 0.54, blue: 0.42))
+            BrotatoAnalogStickView(
+                radius: 50 * s,
+                axisX: 2,
+                axisY: 3,
+                accent: Color(red: 0.98, green: 0.44, blue: 0.36),
+                isAttackAimStick: true
+            )
         case .button:
             BrotatoActionButtonView(item: item, diameter: 52 * s)
         }
@@ -190,21 +209,22 @@ private struct BrotatoAnalogStickView: View {
     let axisX: Int32
     let axisY: Int32
     let accent: Color
+    let isAttackAimStick: Bool
 
     @State private var knobOffset: CGSize = .zero
     @State private var isDragging: Bool = false
 
     var body: some View {
         let outer = radius * 2
-        let knob = radius * 0.82
+        let knob = radius * 0.84
         let maxTravel = radius * 0.74
 
         ZStack {
             Circle()
-                .fill(Color.black.opacity(isDragging ? 0.36 : 0.24))
+                .fill(Color.black.opacity(isDragging ? 0.38 : 0.26))
                 .overlay(
                     Circle()
-                        .stroke(accent.opacity(isDragging ? 0.78 : 0.42), lineWidth: 1.5)
+                        .stroke(accent.opacity(isDragging ? 0.86 : 0.48), lineWidth: isAttackAimStick ? 1.8 : 1.5)
                 )
                 .frame(width: outer, height: outer)
 
@@ -213,18 +233,30 @@ private struct BrotatoAnalogStickView: View {
                 .stroke(Color.white.opacity(0.14), lineWidth: 1)
                 .frame(width: outer * 0.46, height: outer * 0.46)
 
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [accent.opacity(isDragging ? 0.88 : 0.62), accent.opacity(isDragging ? 0.48 : 0.28)],
-                        center: .center,
-                        startRadius: 2,
-                        endRadius: knob * 0.6
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [accent.opacity(isDragging ? 0.90 : 0.64), accent.opacity(isDragging ? 0.50 : 0.30)],
+                            center: .center,
+                            startRadius: 2,
+                            endRadius: knob * 0.6
+                        )
                     )
-                )
-                .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 1.2))
-                .frame(width: knob, height: knob)
-                .offset(knobOffset)
+                    .overlay(Circle().stroke(Color.white.opacity(0.70), lineWidth: 1.2))
+                    .frame(width: knob, height: knob)
+
+                if isAttackAimStick {
+                    VStack(spacing: 1) {
+                        Image(systemName: "scope")
+                            .font(.system(size: max(12, knob * 0.34), weight: .bold))
+                        Text("攻击")
+                            .font(.system(size: max(8, knob * 0.22), weight: .bold))
+                    }
+                    .foregroundColor(Color.white.opacity(0.95))
+                }
+            }
+            .offset(knobOffset)
         }
         .frame(width: outer + 24, height: outer + 24)
         .contentShape(Circle())
@@ -243,8 +275,30 @@ private struct BrotatoAnalogStickView: View {
 
                     let nx = Float(ox / maxTravel)
                     let ny = Float(oy / maxTravel)
-                    brotato_bridge_inject_joy_axis(0, axisX, abs(nx) < 0.08 ? 0 : nx)
-                    brotato_bridge_inject_joy_axis(0, axisY, abs(ny) < 0.08 ? 0 : ny)
+                    if isAttackAimStick {
+                        if dist < 6.0 {
+                            // Tap/hold center -> attack along current facing direction
+                            brotato_bridge_inject_joy_axis(0, axisX, BrotatoStickTracker.lastMoveX)
+                            brotato_bridge_inject_joy_axis(0, axisY, BrotatoStickTracker.lastMoveY)
+                        } else {
+                            // Drag -> 360° manual aim & attack vector
+                            let mag = max(0.001, hypot(nx, ny))
+                            let outX = (mag < 0.35) ? (nx / mag) * 0.65 : nx
+                            let outY = (mag < 0.35) ? (ny / mag) * 0.65 : ny
+                            brotato_bridge_inject_joy_axis(0, axisX, outX)
+                            brotato_bridge_inject_joy_axis(0, axisY, outY)
+                        }
+                    } else {
+                        let outX = abs(nx) < 0.08 ? 0 : nx
+                        let outY = abs(ny) < 0.08 ? 0 : ny
+                        if hypot(outX, outY) > 0.20 {
+                            let inv = 1.0 / hypot(outX, outY)
+                            BrotatoStickTracker.lastMoveX = outX * inv
+                            BrotatoStickTracker.lastMoveY = outY * inv
+                        }
+                        brotato_bridge_inject_joy_axis(0, axisX, outX)
+                        brotato_bridge_inject_joy_axis(0, axisY, outY)
+                    }
                 }
                 .onEnded { _ in
                     isDragging = false
@@ -263,22 +317,25 @@ private struct BrotatoActionButtonView: View {
 
     var body: some View {
         let action = item.action ?? .confirm
+        let accent = action.accentColor
         ZStack {
             Circle()
-                .fill(isPressed ? Color(red: 0.90, green: 0.70, blue: 0.30).opacity(0.62) : Color.black.opacity(0.32))
+                .fill(isPressed ? accent.opacity(0.62) : Color.black.opacity(0.34))
                 .overlay(
                     Circle()
-                        .stroke(Color(red: 0.95, green: 0.85, blue: 0.62).opacity(isPressed ? 0.95 : 0.55), lineWidth: 1.5)
+                        .stroke(accent.opacity(isPressed ? 0.96 : 0.60), lineWidth: 1.5)
                 )
                 .frame(width: diameter, height: diameter)
 
             VStack(spacing: 1) {
                 Image(systemName: action.iconName)
-                    .font(.system(size: diameter * 0.28, weight: .bold))
+                    .font(.system(size: diameter * 0.27, weight: .bold))
                 Text(item.label)
-                    .font(.system(size: max(9, diameter * 0.20), weight: .semibold))
+                    .font(.system(size: max(8.5, diameter * 0.19), weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
-            .foregroundColor(Color.white.opacity(0.92))
+            .foregroundColor(Color.white.opacity(0.94))
         }
         .scaleEffect(isPressed ? 0.92 : 1.0)
         .contentShape(Circle())
@@ -346,7 +403,7 @@ private struct BrotatoLayoutEditorView: View {
                         .foregroundColor(.white)
                     Spacer()
                     ForEach(BrotatoLayoutPreset.allCases) { p in
-                        Button(p.title) {
+                        Button(p.shortTitle) {
                             store.applyPreset(p)
                         }
                         .font(.system(size: 11, weight: .semibold))
