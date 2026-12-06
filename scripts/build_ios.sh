@@ -93,6 +93,7 @@ CLANG_RT_DIR="$("$CC" -print-resource-dir)/lib/darwin"
     "$GODOT_LIB" \
     -framework AVFoundation \
     -framework AudioToolbox \
+    -framework Combine \
     -framework CoreAudio \
     -framework CoreFoundation \
     -framework CoreGraphics \
@@ -101,10 +102,12 @@ CLANG_RT_DIR="$("$CC" -print-resource-dir)/lib/darwin"
     -framework CoreMotion \
     -framework CoreText \
     -framework CoreVideo \
+    -framework CryptoKit \
     -framework Foundation \
     -framework GameController \
     -framework MediaPlayer \
     -framework Metal \
+    -framework Network \
     -framework OpenGLES \
     -framework QuartzCore \
     -framework Security \
@@ -116,6 +119,7 @@ CLANG_RT_DIR="$("$CC" -print-resource-dir)/lib/darwin"
     -weak_framework CoreHaptics \
     -weak_framework AVFAudio \
     -lz \
+    -llzma \
     -liconv \
     -lcompression \
     -lc++ \

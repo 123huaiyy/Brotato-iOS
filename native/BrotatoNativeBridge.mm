@@ -5,6 +5,10 @@
 #import "BrotatoNativeBridge.h"
 #import "BrotatoSwift-Swift.h"
 
+// Godot 3.x iOS template plugin hooks (no external iOS .xcframework Godot plugins used)
+void godot_ios_plugins_initialize() {}
+void godot_ios_plugins_deinitialize() {}
+
 extern "C" {
 
 void brotato_native_preboot_prepare(const char *documents_dir_utf8,
