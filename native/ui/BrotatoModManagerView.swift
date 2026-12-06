@@ -298,10 +298,21 @@ public struct BrotatoHubSheetView: View {
                     ))
                 }
 
-                Toggle("全面屏无黑边适配（Expand）", isOn: Binding(
-                    get: { settingsStore.settings.fullscreenExpand },
-                    set: { settingsStore.setFullscreenExpand($0) }
-                ))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("屏幕比例与铺满模式（解决右侧留白）")
+                    Picker("画面模式", selection: Binding(
+                        get: { settingsStore.settings.stretchMode },
+                        set: { settingsStore.setStretchMode($0) }
+                    )) {
+                        Text("铺满全屏").tag(0)
+                        Text("居中 16:9").tag(1)
+                        Text("宽屏扩展").tag(2)
+                    }
+                    .pickerStyle(.segmented)
+                    Text("「铺满全屏」无黑边无灰边；「居中 16:9」保持原始宽高比并两侧纯黑居中；「宽屏扩展」视野更宽但主菜单右侧会有留黑。")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
             }
 
             Section("简约触控按键（星露谷同款风格）") {

@@ -226,12 +226,12 @@ void brotato_native_open_workshop(const char *url_utf8) {
     }
 }
 
-void brotato_native_get_initial_display_prefs(int *fps_out, int *physics_interp_out, int *fullscreen_expand_out) {
+void brotato_native_get_initial_display_prefs(int *fps_out, int *physics_interp_out, int *stretch_mode_out) {
     @autoreleasepool {
         NSDictionary<NSString *, NSNumber *> *prefs = [BrotatoSwiftEntry initialDisplayPrefs];
         if (fps_out) *fps_out = [prefs[@"fps"] intValue] ?: 60;
         if (physics_interp_out) *physics_interp_out = [prefs[@"physicsInterp"] intValue];
-        if (fullscreen_expand_out) *fullscreen_expand_out = [prefs[@"fullscreenExpand"] intValue];
+        if (stretch_mode_out) *stretch_mode_out = [prefs[@"stretchMode"] intValue];
     }
 }
 

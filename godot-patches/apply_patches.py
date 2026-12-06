@@ -595,12 +595,14 @@ void brotato_native_get_initial_display_prefs(int *fps_out, int *physics_interp_
 \t\tps->set("display/window/ios/hide_home_indicator", true);
 \t\tps->set("display/window/ios/suppress_ui_gesture", true);
 \t\tps->set("display/window/handheld/orientation", "sensor_landscape");
+\t\tps->set("rendering/environment/default_clear_color", Color(0.0f, 0.0f, 0.0f, 1.0f));
 \t\tif (OS::get_singleton()) {
 \t\t\tOS::get_singleton()->set_screen_orientation(OS::SCREEN_SENSOR_LANDSCAPE);
 \t\t}
-\t\tint init_fps = 60, init_interp = 1, init_expand = 1;
-\t\tbrotato_native_get_initial_display_prefs(&init_fps, &init_interp, &init_expand);
-\t\tps->set("display/window/stretch/aspect", init_expand ? "expand" : "keep");
+\t\tint init_fps = 60, init_interp = 1, init_stretch = 0;
+\t\tbrotato_native_get_initial_display_prefs(&init_fps, &init_interp, &init_stretch);
+\t\tconst char *aspect_str = (init_stretch == 1) ? "keep" : ((init_stretch == 2) ? "expand" : "ignore");
+\t\tps->set("display/window/stretch/aspect", aspect_str);
 \t}""",
         "godot_iphone.mm: inject preboot AutoCompat, main-pack, mods-path, and iOS settings",
     )

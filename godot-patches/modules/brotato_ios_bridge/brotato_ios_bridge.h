@@ -20,8 +20,8 @@ public:
 
 	int get_target_fps_mode() const;
 	void set_target_fps_mode(int p_fps);
-	bool is_fullscreen_stretch() const;
-	void set_fullscreen_stretch(bool p_expand);
+	int get_stretch_mode() const;
+	void set_stretch_mode(int p_mode);
 	void open_in_game_menu();
 	void open_in_game_workshop();
 	String get_compat_report_path() const;
@@ -31,7 +31,7 @@ public:
 
 extern "C" {
 BROTATO_EXPORT void brotato_bridge_set_target_fps(int fps, int physics_interp);
-BROTATO_EXPORT void brotato_bridge_set_fullscreen_stretch(int expand);
+BROTATO_EXPORT void brotato_bridge_set_fullscreen_stretch(int stretch_mode);
 BROTATO_EXPORT void brotato_bridge_set_dlc_enabled(unsigned int app_id, int enabled);
 BROTATO_EXPORT void brotato_bridge_set_steam_identity(unsigned long long steam_id, const char *persona_utf8);
 BROTATO_EXPORT void brotato_bridge_inject_joy_axis(int device, int axis, float value);

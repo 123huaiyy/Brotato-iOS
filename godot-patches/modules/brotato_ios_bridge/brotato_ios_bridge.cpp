@@ -8,6 +8,7 @@
 #include "core/os/os.h"
 #include "core/project_settings.h"
 #include "scene/main/scene_tree.h"
+#include "servers/visual_server.h"
 
 #include <vector>
 
@@ -43,7 +44,7 @@ static Mutex g_queue_mutex;
 static std::vector<QueuedOp> g_queue;
 static int g_current_fps_mode = 60;
 static bool g_current_phys_interp = false;
-static bool g_current_fullscreen_expand = true;
+static int g_current_stretch_mode = 0; // 0 = IGNORE (full-screen fill), 1 = KEEP (centered 16:9), 2 = EXPAND
 static uint64_t g_rendered_frames = 0;
 static bool g_boot_marked_healthy = false;
 static bool g_initial_prefs_applied = false;
@@ -71,15 +72,21 @@ static void apply_fps_on_main_thread(int fps, bool phys_interp) {
 	brotato_native_apply_display_fps(clamped);
 }
 
-static void apply_stretch_on_main_thread(bool expand) {
-	g_current_fullscreen_expand = expand;
+static void apply_stretch_on_main_thread(int mode) {
+	g_current_stretch_mode = mode;
+	if (VisualServer::get_singleton()) {
+		VisualServer::get_singleton()->set_default_clear_color(Color(0.0f, 0.0f, 0.0f, 1.0f));
+	}
 	MainLoop *ml = OS::get_singleton() ? OS::get_singleton()->get_main_loop() : nullptr;
 	SceneTree *tree = Object::cast_to<SceneTree>(ml);
 	if (tree) {
-		tree->set_screen_stretch(
-				SceneTree::STRETCH_MODE_2D,
-				expand ? SceneTree::STRETCH_ASPECT_EXPAND : SceneTree::STRETCH_ASPECT_KEEP,
-				Size2(1920, 1080));
+		SceneTree::StretchAspect aspect = SceneTree::STRETCH_ASPECT_IGNORE;
+		if (mode == 1) {
+			aspect = SceneTree::STRETCH_ASPECT_KEEP;
+		} else if (mode == 2) {
+			aspect = SceneTree::STRETCH_ASPECT_EXPAND;
+		}
+		tree->set_screen_stretch(SceneTree::STRETCH_MODE_2D, aspect, Size2(1920, 1080));
 	}
 }
 
@@ -113,12 +120,12 @@ void BrotatoIOSBridge::set_target_fps_mode(int p_fps) {
 	brotato_bridge_set_target_fps(p_fps, p_fps > 60 ? 1 : 0);
 }
 
-bool BrotatoIOSBridge::is_fullscreen_stretch() const {
-	return g_current_fullscreen_expand;
+int BrotatoIOSBridge::get_stretch_mode() const {
+	return g_current_stretch_mode;
 }
 
-void BrotatoIOSBridge::set_fullscreen_stretch(bool p_expand) {
-	brotato_bridge_set_fullscreen_stretch(p_expand ? 1 : 0);
+void BrotatoIOSBridge::set_stretch_mode(int p_mode) {
+	brotato_bridge_set_fullscreen_stretch(p_mode);
 }
 
 void BrotatoIOSBridge::open_in_game_menu() {
@@ -136,8 +143,8 @@ String BrotatoIOSBridge::get_compat_report_path() const {
 void BrotatoIOSBridge::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_target_fps_mode"), &BrotatoIOSBridge::get_target_fps_mode);
 	ClassDB::bind_method(D_METHOD("set_target_fps_mode", "fps"), &BrotatoIOSBridge::set_target_fps_mode);
-	ClassDB::bind_method(D_METHOD("is_fullscreen_stretch"), &BrotatoIOSBridge::is_fullscreen_stretch);
-	ClassDB::bind_method(D_METHOD("set_fullscreen_stretch", "expand"), &BrotatoIOSBridge::set_fullscreen_stretch);
+	ClassDB::bind_method(D_METHOD("get_stretch_mode"), &BrotatoIOSBridge::get_stretch_mode);
+	ClassDB::bind_method(D_METHOD("set_stretch_mode", "mode"), &BrotatoIOSBridge::set_stretch_mode);
 	ClassDB::bind_method(D_METHOD("open_in_game_menu"), &BrotatoIOSBridge::open_in_game_menu);
 	ClassDB::bind_method(D_METHOD("open_in_game_workshop"), &BrotatoIOSBridge::open_in_game_workshop);
 	ClassDB::bind_method(D_METHOD("get_compat_report_path"), &BrotatoIOSBridge::get_compat_report_path);
@@ -154,10 +161,10 @@ void brotato_bridge_set_target_fps(int fps, int physics_interp) {
 	push_op(op);
 }
 
-void brotato_bridge_set_fullscreen_stretch(int expand) {
+void brotato_bridge_set_fullscreen_stretch(int stretch_mode) {
 	QueuedOp op;
 	op.type = OP_STRETCH;
-	op.a = expand ? 1 : 0;
+	op.a = stretch_mode;
 	op.b = 0;
 	op.f = 0.0f;
 	push_op(op);
@@ -217,10 +224,10 @@ int brotato_bridge_get_live_fps(void) {
 void brotato_bridge_on_frame_tick(void) {
 	if (!g_initial_prefs_applied && OS::get_singleton() && OS::get_singleton()->get_main_loop()) {
 		g_initial_prefs_applied = true;
-		int fps = 60, interp = 1, expand = 1;
-		brotato_native_get_initial_display_prefs(&fps, &interp, &expand);
+		int fps = 60, interp = 1, stretch_mode = 0;
+		brotato_native_get_initial_display_prefs(&fps, &interp, &stretch_mode);
 		apply_fps_on_main_thread(fps, interp != 0);
-		apply_stretch_on_main_thread(expand != 0);
+		apply_stretch_on_main_thread(stretch_mode);
 	}
 
 	std::vector<QueuedOp> local_ops;
@@ -271,7 +278,7 @@ void brotato_bridge_on_frame_tick(void) {
 				apply_fps_on_main_thread(op.a, op.b != 0);
 			} break;
 			case OP_STRETCH: {
-				apply_stretch_on_main_thread(op.a != 0);
+				apply_stretch_on_main_thread(op.a);
 			} break;
 			case OP_DLC: {
 				if (BrotatoSteamShim::get_singleton()) {

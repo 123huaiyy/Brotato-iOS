@@ -92,7 +92,7 @@ public enum BrotatoLayoutPreset: String, CaseIterable, Identifiable {
 public struct BrotatoPersistedSettings: Codable {
     public var targetFPS: Int = 60                     // 60 or 120
     public var physicsInterpolationFor120: Bool = true // Smooth 2D interpolation at 120 FPS
-    public var fullscreenExpand: Bool = true           // Expand edge-to-edge vs 16:9 keep
+    public var stretchMode: Int = 0                    // 0 = 铺满全屏(ignore), 1 = 居中16:9(keep), 2 = 宽屏扩展(expand)
     public var dlcAbyssalEnabled: Bool = true          // DLC1 Abyssal Terrors (2868390)
     public var dlcPrimalEnabled: Bool = true           // DLC2 Primal Dread (4498220)
     public var hudOpacity: Double = 0.72
@@ -102,6 +102,20 @@ public struct BrotatoPersistedSettings: Codable {
     public var controls: [BrotatoVirtualControlItem] = BrotatoSettingsStore.defaultControls(preset: .minimalist)
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        targetFPS = try c.decodeIfPresent(Int.self, forKey: .targetFPS) ?? 60
+        physicsInterpolationFor120 = try c.decodeIfPresent(Bool.self, forKey: .physicsInterpolationFor120) ?? true
+        stretchMode = try c.decodeIfPresent(Int.self, forKey: .stretchMode) ?? 0
+        dlcAbyssalEnabled = try c.decodeIfPresent(Bool.self, forKey: .dlcAbyssalEnabled) ?? true
+        dlcPrimalEnabled = try c.decodeIfPresent(Bool.self, forKey: .dlcPrimalEnabled) ?? true
+        hudOpacity = try c.decodeIfPresent(Double.self, forKey: .hudOpacity) ?? 0.72
+        hudScale = try c.decodeIfPresent(Double.self, forKey: .hudScale) ?? 1.0
+        floatingJoystick = try c.decodeIfPresent(Bool.self, forKey: .floatingJoystick) ?? false
+        nexusApiKey = try c.decodeIfPresent(String.self, forKey: .nexusApiKey) ?? ""
+        controls = try c.decodeIfPresent([BrotatoVirtualControlItem].self, forKey: .controls) ?? BrotatoSettingsStore.defaultControls(preset: .minimalist)
+    }
 }
 
 public final class BrotatoSettingsStore: ObservableObject {
@@ -187,10 +201,11 @@ public final class BrotatoSettingsStore: ObservableObject {
         brotato_bridge_set_target_fps(Int32(settings.targetFPS), enabled ? 1 : 0)
     }
 
-    public func setFullscreenExpand(_ expand: Bool) {
-        settings.fullscreenExpand = expand
+    public func setStretchMode(_ mode: Int) {
+        let clamped = max(0, min(2, mode))
+        settings.stretchMode = clamped
         save()
-        brotato_bridge_set_fullscreen_stretch(expand ? 1 : 0)
+        brotato_bridge_set_fullscreen_stretch(Int32(clamped))
     }
 
     public func setDlcEnabled(appId: UInt32, enabled: Bool) {

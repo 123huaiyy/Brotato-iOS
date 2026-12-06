@@ -132,7 +132,7 @@ struct BrotatoRootOverlayView: View {
                             }
                             .brotatoHitRegion("bar_fps")
                         }
-                        .padding(.trailing, 10)
+                        .padding(.trailing, max(12, geo.safeAreaInsets.trailing + 4))
                         .padding(.top, 12)
                     }
                     .frame(maxHeight: .infinity, alignment: .top)
@@ -176,7 +176,7 @@ private struct BrotatoLiveControlView: View {
         let s = max(0.6, min(1.6, CGFloat(item.scale) * globalScale))
         switch item.kind {
         case .moveJoystick:
-            BrotatoAnalogStickView(radius: 56 * s, axisX: 0, axisY: 1, accent: Color(red: 0.96, green: 0.84, blue: 0.56))
+            BrotatoAnalogStickView(radius: 50 * s, axisX: 0, axisY: 1, accent: Color(red: 0.96, green: 0.84, blue: 0.56))
         case .aimJoystick:
             BrotatoAnalogStickView(radius: 50 * s, axisX: 2, axisY: 3, accent: Color(red: 0.98, green: 0.54, blue: 0.42))
         case .button:

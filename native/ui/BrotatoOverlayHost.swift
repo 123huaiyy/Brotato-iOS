@@ -219,7 +219,7 @@ public final class BrotatoSwiftEntry: NSObject {
         return [
             "fps": NSNumber(value: s.targetFPS),
             "physicsInterp": NSNumber(value: s.physicsInterpolationFor120 ? 1 : 0),
-            "fullscreenExpand": NSNumber(value: s.fullscreenExpand ? 1 : 0),
+            "stretchMode": NSNumber(value: s.stretchMode),
         ]
     }
 
