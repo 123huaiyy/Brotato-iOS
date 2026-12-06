@@ -46,6 +46,7 @@ echo "Compiling ${#SWIFT_FILES[@]} Swift source files..."
     -target "$TARGET_TRIPLE" \
     -sdk "$SDK" \
     -O \
+    -whole-module-optimization \
     -module-name BrotatoSwift \
     -parse-as-library \
     -import-objc-header "$ROOT/native/BrotatoBridgingHeader.h" \
