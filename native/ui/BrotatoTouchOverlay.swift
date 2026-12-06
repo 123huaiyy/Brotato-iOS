@@ -1,19 +1,14 @@
 import SwiftUI
 import UIKit
 
-// Minimalist Stardew-style virtual overlay for Brotato-iOS:
-// - Clean translucent left analog stick + minimalist circular buttons
-// - Right-edge floating utility bar (Hide / Gear / 60·120f RAM pill)
-// - Live drag-and-drop layout editor + auto-hide when physical gamepad connects
-
-struct BrotatoHudHitRectsKey: PreferenceKey {
+private struct BrotatoHudHitRectsKey: PreferenceKey {
     static var defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
         value.merge(nextValue()) { _, new in new }
     }
 }
 
-extension View {
+private extension View {
     func brotatoHitRegion(_ id: String) -> some View {
         background(
             GeometryReader { geo in
@@ -23,61 +18,77 @@ extension View {
     }
 }
 
+// Tracks latest non-zero movement direction so pressing the Attack/Aim stick
+// center without dragging immediately fires along the player's facing vector.
+private final class BrotatoStickTracker {
+    static var lastMoveX: Float = 1.0
+    static var lastMoveY: Float = 0.0
+}
+
+// ---- Root Overlay (Stardew-Style Minimalist Direct-UIKit Gamepad + Visual Editor) ----
+
 struct BrotatoRootOverlayView: View {
     @ObservedObject var hostState: BrotatoOverlayState
-    @ObservedObject var store: BrotatoSettingsStore = .shared
+    @ObservedObject var settingsStore: BrotatoSettingsStore = .shared
+    @ObservedObject var layoutStore: BrotatoTouchLayoutStore = .shared
+    @State private var gearOffsetY: CGFloat = 0
 
     private var visibleControls: [BrotatoVirtualControlItem] {
         guard !hostState.isHudHidden && !hostState.controllerConnected else { return [] }
-        return store.settings.controls.filter { $0.visible }
+        return layoutStore.controls
     }
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 if hostState.isEditingLayout {
-                    BrotatoLayoutEditorView(hostState: hostState, store: store, canvasSize: geo.size)
+                    BrotatoLayoutEditorOverlayView(
+                        hostState: hostState,
+                        settingsStore: settingsStore,
+                        layoutStore: layoutStore,
+                        canvasSize: geo.size
+                    )
                 } else {
+                    // Live customizable Stardew-style virtual gamepad controls (direct UIKit multi-touch)
                     ForEach(visibleControls) { item in
                         let px = CGFloat(item.normX) * geo.size.width
                         let py = CGFloat(item.normY) * geo.size.height
-                        BrotatoLiveControlView(
+                        BrotatoLiveControlNode(
                             item: item,
-                            globalScale: CGFloat(store.settings.hudScale)
+                            theme: layoutStore.theme,
+                            globalScale: CGFloat(settingsStore.settings.hudScale),
+                            layoutStore: layoutStore
                         )
-                        .opacity(max(0.15, min(1.0, store.settings.hudOpacity * item.opacityScale)))
+                        .opacity(max(0.15, min(1.0, settingsStore.settings.hudOpacity * item.opacityScale)))
                         .brotatoHitRegion("ctrl_\(item.id)")
                         .position(x: px, y: py)
                     }
 
-                    // Right-edge floating minimalist bar (matches StardewValley-iOS ergonomics!)
+                    // Right-edge vertically draggable Stardew wood utility bar (Hide / Gear / FPS·RAM)
                     HStack {
                         Spacer()
                         VStack(spacing: 8) {
-                            // 1. Hide / Show toggle pill
                             Button {
-                                withAnimation(.easeInOut(duration: 0.16)) {
+                                withAnimation(.easeInOut(duration: 0.18)) {
                                     hostState.isHudHidden.toggle()
                                 }
                             } label: {
                                 HStack(spacing: 3) {
                                     Image(systemName: hostState.isHudHidden ? "chevron.left" : "eye.slash")
-                                        .font(.system(size: 10, weight: .bold))
+                                        .font(.system(size: 11, weight: .bold))
                                     Text(hostState.isHudHidden ? "展开" : "隐藏")
-                                        .font(.system(size: 10, weight: .semibold))
+                                        .font(.system(size: 11, weight: .semibold))
                                 }
-                                .foregroundColor(Color(red: 0.96, green: 0.93, blue: 0.86))
+                                .foregroundColor(Color(red: 1.0, green: 0.94, blue: 0.80))
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 5)
                                 .background(
                                     Capsule()
-                                        .fill(Color(red: 0.12, green: 0.13, blue: 0.16).opacity(hostState.isHudHidden ? 0.45 : 0.82))
-                                        .overlay(Capsule().stroke(Color(red: 0.86, green: 0.68, blue: 0.34).opacity(0.65), lineWidth: 1))
+                                        .fill(Color(red: 0.25, green: 0.16, blue: 0.08).opacity(hostState.isHudHidden ? 0.50 : 0.84))
+                                        .overlay(Capsule().stroke(Color(red: 0.85, green: 0.65, blue: 0.30).opacity(0.78), lineWidth: 1))
                                 )
                             }
-                            .brotatoHitRegion("bar_hide")
 
-                            // 2. Gear button -> Mod Manager / Workshop / Settings Hub
                             Button {
                                 BrotatoOverlayHost.shared.openModManager()
                             } label: {
@@ -85,348 +96,1742 @@ struct BrotatoRootOverlayView: View {
                                     Circle()
                                         .fill(
                                             LinearGradient(
-                                                colors: [Color(red: 0.22, green: 0.24, blue: 0.29), Color(red: 0.11, green: 0.12, blue: 0.15)],
+                                                colors: [Color(red: 0.38, green: 0.23, blue: 0.10), Color(red: 0.22, green: 0.13, blue: 0.06)],
                                                 startPoint: .topLeading,
                                                 endPoint: .bottomTrailing
                                             )
                                         )
-                                        .frame(width: 42, height: 42)
-                                        .overlay(Circle().stroke(Color(red: 0.92, green: 0.72, blue: 0.32), lineWidth: 1.6))
+                                        .frame(width: 44, height: 44)
+                                        .overlay(Circle().stroke(Color(red: 0.94, green: 0.74, blue: 0.32), lineWidth: 1.8))
                                         .shadow(color: .black.opacity(0.45), radius: 4, x: 0, y: 2)
 
                                     Image(systemName: "gearshape.fill")
-                                        .font(.system(size: 19, weight: .semibold))
-                                        .foregroundColor(Color(red: 0.98, green: 0.90, blue: 0.66))
+                                        .font(.system(size: 20, weight: .semibold))
+                                        .foregroundColor(Color(red: 1.0, green: 0.92, blue: 0.68))
                                 }
                             }
-                            .opacity(hostState.isHudHidden ? 0.42 : 0.92)
-                            .brotatoHitRegion("bar_gear")
+                            .opacity(hostState.isHudHidden ? 0.45 : 0.94)
 
-                            // 3. FPS & RAM telemetry pill (tap to quick-toggle 60 <-> 120 FPS!)
-                            Button {
-                                let nextFps = store.settings.targetFPS >= 120 ? 60 : 120
-                                store.setTargetFPS(nextFps)
-                                hostState.showToast("已切换帧率上限：\(nextFps) FPS" + (nextFps >= 120 ? " (ProMotion + 2D插值)" : " (省电模式)"))
-                            } label: {
-                                let is120 = store.settings.targetFPS >= 120
-                                let accent = is120
-                                    ? Color(red: 0.45, green: 0.92, blue: 0.68)
-                                    : Color(red: 0.88, green: 0.82, blue: 0.62)
-                                let fpsText = hostState.liveFps > 0 ? "\(hostState.liveFps)f" : "\(store.settings.targetFPS)f"
-                                let ramText = hostState.liveMemoryShortText.isEmpty ? "" : "·\(hostState.liveMemoryShortText)"
-                                HStack(spacing: 3) {
-                                    Image(systemName: is120 ? "bolt.fill" : "gauge.medium")
-                                        .font(.system(size: 9, weight: .bold))
-                                    Text("\(fpsText)\(ramText)")
-                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                        .monospacedDigit()
-                                }
-                                .foregroundColor(accent)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 5)
-                                .background(
-                                    Capsule()
-                                        .fill(Color(red: 0.10, green: 0.11, blue: 0.14).opacity(hostState.isHudHidden ? 0.42 : 0.84))
-                                        .overlay(Capsule().stroke(accent.opacity(0.68), lineWidth: 1))
-                                )
+                            BrotatoTelemetryPillView(
+                                isHudHidden: hostState.isHudHidden,
+                                targetFPS: settingsStore.settings.targetFPS
+                            ) {
+                                let nextFps = settingsStore.settings.targetFPS >= 120 ? 60 : 120
+                                settingsStore.setTargetFPS(nextFps)
+                                hostState.showToast("已切换帧率上限：\(nextFps) FPS" + (nextFps >= 120 ? "（ProMotion + 2D 插值）" : "（省电稳定）"))
                             }
-                            .brotatoHitRegion("bar_fps")
                         }
-                        .padding(.trailing, max(12, geo.safeAreaInsets.trailing + 4))
-                        .padding(.top, 12)
+                        .offset(y: gearOffsetY)
+                        .brotatoHitRegion("gear")
+                        .gesture(
+                            DragGesture(minimumDistance: 6)
+                                .onChanged { val in
+                                    gearOffsetY = max(-140, min(140, val.translation.height))
+                                }
+                        )
+                        .padding(.trailing, 10)
                     }
                     .frame(maxHeight: .infinity, alignment: .top)
+                    .padding(.top, 12)
                 }
 
-                // Subtle non-blocking toast banner
+                // Non-blocking Stardew wood toast banner
                 if let toast = hostState.toastMessage {
                     VStack {
                         Text(toast)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.white)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Color(red: 1.0, green: 0.96, blue: 0.86))
                             .padding(.horizontal, 14)
-                            .padding(.vertical, 7)
+                            .padding(.vertical, 8)
                             .background(
                                 Capsule()
-                                    .fill(Color.black.opacity(0.78))
-                                    .overlay(Capsule().stroke(Color(red: 0.92, green: 0.72, blue: 0.32).opacity(0.7), lineWidth: 1))
+                                    .fill(Color(red: 0.20, green: 0.12, blue: 0.06).opacity(0.92))
+                                    .overlay(Capsule().stroke(Color(red: 0.92, green: 0.74, blue: 0.36).opacity(0.8), lineWidth: 1))
                             )
-                            .padding(.top, 14)
+                            .padding(.top, hostState.isEditingLayout ? 60 : 14)
                         Spacer()
                     }
-                    .allowsHitTesting(false)
                     .transition(.opacity)
+                    .allowsHitTesting(false)
                 }
             }
-            .onPreferenceChange(BrotatoHudHitRectsKey.self) { rects in
-                BrotatoOverlayHost.shared.updateHitRects(rects, isEditing: hostState.isEditingLayout)
-            }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .edgesIgnoringSafeArea(.all)
+        .ignoresSafeArea()
+        .onPreferenceChange(BrotatoHudHitRectsKey.self) { rects in
+            BrotatoOverlayHost.shared.updateHitRects(rects, isEditing: hostState.isEditingLayout)
+        }
     }
 }
 
-// MARK: - Minimalist Virtual Joystick & Action Button
+// ---- Isolated Live FPS & RAM Pill (never rebuilds BrotatoRootOverlayView on tick) ----
 
-// Tracks latest non-zero movement direction so pressing the Attack/Aim stick
-// without dragging immediately fires along the player's facing vector.
-private final class BrotatoStickTracker {
-    static var lastMoveX: Float = 1.0
-    static var lastMoveY: Float = 0.0
-}
-
-private struct BrotatoLiveControlView: View {
-    let item: BrotatoVirtualControlItem
-    let globalScale: CGFloat
+private struct BrotatoTelemetryPillView: View {
+    @ObservedObject var telemetry: BrotatoTelemetryState = .shared
+    let isHudHidden: Bool
+    let targetFPS: Int
+    let onTap: () -> Void
 
     var body: some View {
-        let s = max(0.6, min(1.6, CGFloat(item.scale) * globalScale))
+        let is120 = targetFPS >= 120
+        let accentColor: Color = telemetry.liveMemoryRatio >= 0.85
+            ? Color(red: 1.0, green: 0.42, blue: 0.38)
+            : (is120
+                ? Color(red: 0.56, green: 0.94, blue: 0.68)
+                : Color(red: 0.96, green: 0.84, blue: 0.52))
+        let fpsText = telemetry.liveFps > 0 ? "\(telemetry.liveFps)f" : "\(targetFPS)f"
+        let ramText = telemetry.liveMemoryShortText.isEmpty ? "" : "·\(telemetry.liveMemoryShortText)"
+
+        Button(action: onTap) {
+            HStack(spacing: 3) {
+                Image(systemName: is120 ? "bolt.fill" : "gauge.medium")
+                    .font(.system(size: 10, weight: .bold))
+                Text("\(fpsText)\(ramText)")
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .monospacedDigit()
+            }
+            .foregroundColor(accentColor)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 5)
+            .background(
+                Capsule()
+                    .fill(Color(red: 0.20, green: 0.12, blue: 0.06).opacity(isHudHidden ? 0.50 : 0.86))
+                    .overlay(Capsule().stroke(accentColor.opacity(0.75), lineWidth: 1))
+            )
+        }
+        .opacity(isHudHidden ? 0.48 : 0.94)
+    }
+}
+
+// ---- Live Control Node Dispatcher ------------------------------------------
+
+private struct BrotatoLiveControlNode: View {
+    let item: BrotatoVirtualControlItem
+    let theme: BrotatoHudTheme
+    let globalScale: CGFloat
+    let layoutStore: BrotatoTouchLayoutStore
+
+    var body: some View {
+        let effScale = max(0.55, min(1.8, globalScale * CGFloat(item.sizeScale)))
         switch item.kind {
         case .moveJoystick:
-            BrotatoAnalogStickView(
-                radius: 50 * s,
-                axisX: 0,
-                axisY: 1,
-                accent: Color(red: 0.96, green: 0.84, blue: 0.56),
-                isAttackAimStick: false
+            BrotatoWoodJoystickView(
+                diameter: item.kind.baseSize.width * effScale,
+                theme: theme,
+                isAttackAimStick: false,
+                isInteractive: true
             )
-        case .aimJoystick:
-            BrotatoAnalogStickView(
-                radius: 50 * s,
-                axisX: 2,
-                axisY: 3,
-                accent: Color(red: 0.98, green: 0.44, blue: 0.36),
-                isAttackAimStick: true
+        case .aimAttackJoystick:
+            BrotatoWoodJoystickView(
+                diameter: item.kind.baseSize.width * effScale,
+                theme: theme,
+                isAttackAimStick: true,
+                isInteractive: true
             )
-        case .button:
-            BrotatoActionButtonView(item: item, diameter: 52 * s)
+        case .dpad:
+            BrotatoWoodDPadView(
+                size: item.kind.baseSize.width * effScale,
+                theme: theme,
+                isInteractive: true
+            )
+        case .faceButton, .shoulderButton, .miniButton:
+            BrotatoWoodButtonView(
+                item: item,
+                theme: theme,
+                scale: effScale,
+                isInteractive: true,
+                layoutStore: layoutStore
+            )
         }
     }
 }
 
-private struct BrotatoAnalogStickView: View {
-    let radius: CGFloat
-    let axisX: Int32
-    let axisY: Int32
-    let accent: Color
-    let isAttackAimStick: Bool
+// ---- Direct UIKit Multi-Touch Pad (Immune to SwiftUI DragGesture Stuck-Touch Bug) ---
 
+/// Direct UIKit touch receiver (`touchesBegan/Moved/Ended/Cancelled`) pinned to one `UITouch`.
+/// Ported directly from StardewValley-iOS `SVDirectTouchUIView`:
+/// 1. ALWAYS fires `onTouchEnd` on `touchesCancelled` (Home Bar swipe, notifications, modals) -> NEVER sticks!
+/// 2. Tracks one specific `UITouch` by identity -> 100% simultaneous multi-touch across Move + Attack + ABXY + World!
+/// 3. Auto-evicts stale touches if a previous touch ended outside UIKit delivery -> NEVER locks out!
+final class BrotatoDirectTouchUIView: UIView {
+    private static let registry = NSHashTable<BrotatoDirectTouchUIView>.weakObjects()
+
+    var onTouchUpdate: ((CGPoint, CGSize) -> Void)?
+    var onTouchEnd: (() -> Void)?
+    var circularHitArea: Bool = false
+    private weak var activeTouch: UITouch?
+    private var isTracking = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        isMultipleTouchEnabled = true
+        isExclusiveTouch = false
+        BrotatoDirectTouchUIView.registry.add(self)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard super.point(inside: point, with: event) else { return false }
+        if !circularHitArea { return true }
+        let rx = bounds.width * 0.5
+        let ry = bounds.height * 0.5
+        guard rx > 0 && ry > 0 else { return true }
+        let dx = (point.x - rx) / rx
+        let dy = (point.y - ry) / ry
+        return (dx * dx + dy * dy) <= 1.06
+    }
+
+    static func resetAll() {
+        let doReset = {
+            for view in registry.allObjects {
+                view.forceRelease()
+            }
+            // Safety belt: zero both virtual analog sticks on reset
+            brotato_bridge_inject_joy_axis(0, 0, 0)
+            brotato_bridge_inject_joy_axis(0, 1, 0)
+            brotato_bridge_inject_joy_axis(0, 2, 0)
+            brotato_bridge_inject_joy_axis(0, 3, 0)
+        }
+        if Thread.isMainThread {
+            doReset()
+        } else {
+            DispatchQueue.main.async(execute: doReset)
+        }
+    }
+
+    func forceRelease() {
+        if activeTouch != nil || isTracking {
+            activeTouch = nil
+            isTracking = false
+            onTouchEnd?()
+        }
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            if isHidden { forceRelease() }
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            forceRelease()
+        }
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let prev = activeTouch {
+            let stillLive = (prev.phase != .ended && prev.phase != .cancelled)
+                && (event?.allTouches?.contains(prev) ?? false)
+            if !stillLive {
+                forceRelease()
+            }
+        }
+        guard activeTouch == nil, let t = touches.first else { return }
+        activeTouch = t
+        isTracking = true
+        onTouchUpdate?(t.location(in: self), bounds.size)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let t = activeTouch, touches.contains(t) else { return }
+        onTouchUpdate?(t.location(in: self), bounds.size)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let t = activeTouch, touches.contains(t) else { return }
+        forceRelease()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard let t = activeTouch, touches.contains(t) else { return }
+        forceRelease()
+    }
+}
+
+private struct BrotatoDirectTouchPad: UIViewRepresentable {
+    var circular: Bool = false
+    let onUpdate: (CGPoint, CGSize) -> Void
+    let onEnd: () -> Void
+
+    func makeUIView(context: Context) -> BrotatoDirectTouchUIView {
+        let v = BrotatoDirectTouchUIView(frame: .zero)
+        v.circularHitArea = circular
+        v.onTouchUpdate = onUpdate
+        v.onTouchEnd = onEnd
+        return v
+    }
+
+    func updateUIView(_ uiView: BrotatoDirectTouchUIView, context: Context) {
+        uiView.circularHitArea = circular
+        uiView.onTouchUpdate = onUpdate
+        uiView.onTouchEnd = onEnd
+    }
+}
+
+// ---- Minimalist Stardew-Styled Wood Compass Joysticks (Move & Attack/Aim) --
+
+private struct BrotatoWoodJoystickView: View {
+    let diameter: CGFloat
+    let theme: BrotatoHudTheme
+    let isAttackAimStick: Bool
+    let isInteractive: Bool
     @State private var knobOffset: CGSize = .zero
-    @State private var isDragging: Bool = false
+    @State private var isActive = false
+
+    private var axisX: Int32 { isAttackAimStick ? 2 : 0 }
+    private var axisY: Int32 { isAttackAimStick ? 3 : 1 }
 
     var body: some View {
-        let outer = radius * 2
-        let knob = radius * 0.84
-        let maxTravel = radius * 0.74
+        let radius = diameter * 0.5
+        let knobDia = diameter * (isAttackAimStick ? 0.44 : 0.40)
+        let rimAccent = isAttackAimStick
+            ? BrotatoButtonAccent.coral.tintColor.opacity(isActive ? 0.92 : 0.65)
+            : theme.innerRim
+        let knobTop = isAttackAimStick
+            ? Color(red: 0.94, green: 0.48, blue: 0.36).opacity(0.92)
+            : theme.joystickKnobTop
+        let knobBottom = isAttackAimStick
+            ? Color(red: 0.66, green: 0.24, blue: 0.18).opacity(0.95)
+            : theme.joystickKnobBottom
 
         ZStack {
+            // Subtle outer wooden track ring
             Circle()
-                .fill(Color.black.opacity(isDragging ? 0.38 : 0.26))
+                .fill(theme.joystickTrackFill)
+                .frame(width: diameter, height: diameter)
                 .overlay(
                     Circle()
-                        .stroke(accent.opacity(isDragging ? 0.86 : 0.48), lineWidth: isAttackAimStick ? 1.8 : 1.5)
+                        .stroke(theme.outerBorder, lineWidth: 2.0)
                 )
-                .frame(width: outer, height: outer)
+                .overlay(
+                    Circle()
+                        .inset(by: 2.0)
+                        .stroke(rimAccent, lineWidth: isAttackAimStick ? 1.25 : 1.0)
+                )
 
-            // Subtle crosshairs
-            Circle()
-                .stroke(Color.white.opacity(0.14), lineWidth: 1)
-                .frame(width: outer * 0.46, height: outer * 0.46)
+            // Minimalist 4-way compass ticks
+            ForEach(0..<4, id: \.self) { idx in
+                Capsule()
+                    .fill(rimAccent.opacity(0.78))
+                    .frame(width: 2.2, height: max(4, diameter * 0.065))
+                    .offset(y: -(radius - max(7, diameter * 0.085)))
+                    .rotationEffect(.degrees(Double(idx) * 90))
+            }
 
+            // Minimalist wood-gold / crimson-gold thumb cap
             ZStack {
                 Circle()
                     .fill(
-                        RadialGradient(
-                            colors: [accent.opacity(isDragging ? 0.90 : 0.64), accent.opacity(isDragging ? 0.50 : 0.30)],
-                            center: .center,
-                            startRadius: 2,
-                            endRadius: knob * 0.6
+                        LinearGradient(
+                            colors: [knobTop, knobBottom],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         )
                     )
-                    .overlay(Circle().stroke(Color.white.opacity(0.70), lineWidth: 1.2))
-                    .frame(width: knob, height: knob)
+                    .frame(width: knobDia, height: knobDia)
+                    .overlay(
+                        Circle()
+                            .stroke(theme.outerBorder, lineWidth: 1.6)
+                    )
+                    .overlay(
+                        Circle()
+                            .inset(by: 3)
+                            .stroke(theme.innerRim.opacity(isActive ? 0.95 : 0.68), lineWidth: 1.0)
+                    )
+                    .shadow(color: .black.opacity(0.34), radius: 3, x: 0, y: 1.5)
 
                 if isAttackAimStick {
-                    VStack(spacing: 1) {
+                    VStack(spacing: 0) {
                         Image(systemName: "scope")
-                            .font(.system(size: max(12, knob * 0.34), weight: .bold))
+                            .font(.system(size: max(12, knobDia * 0.36), weight: .bold))
                         Text("攻击")
-                            .font(.system(size: max(8, knob * 0.22), weight: .bold))
+                            .font(.system(size: max(8, knobDia * 0.22), weight: .heavy))
                     }
-                    .foregroundColor(Color.white.opacity(0.95))
+                    .foregroundColor(Color(red: 1.0, green: 0.96, blue: 0.88))
                 }
             }
+            .scaleEffect(isActive ? 1.06 : 1.0)
             .offset(knobOffset)
         }
-        .frame(width: outer + 24, height: outer + 24)
-        .contentShape(Circle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    if !isDragging { isDragging = true }
-                    let dx = value.location.x - (outer + 24) / 2
-                    let dy = value.location.y - (outer + 24) / 2
-                    let dist = hypot(dx, dy)
-                    let clamped = min(dist, maxTravel)
-                    let angle = atan2(dy, dx)
-                    let ox = cos(angle) * clamped
-                    let oy = sin(angle) * clamped
-                    knobOffset = CGSize(width: ox, height: oy)
+        .frame(width: diameter, height: diameter)
+        .allowsHitTesting(false)
+        .overlay {
+            if isInteractive {
+                BrotatoDirectTouchPad(
+                    circular: true,
+                    onUpdate: { loc, size in
+                        let cx = size.width > 0 ? size.width * 0.5 : radius
+                        let cy = size.height > 0 ? size.height * 0.5 : radius
+                        let travel = max(1, min(cx, cy) * 0.58)
+                        isActive = true
+                        let dx = loc.x - cx
+                        let dy = loc.y - cy
+                        let dist = hypot(dx, dy)
+                        let clamped = min(dist, travel)
+                        let angle = atan2(dy, dx)
+                        let ox = cos(angle) * clamped
+                        let oy = sin(angle) * clamped
+                        knobOffset = CGSize(width: ox, height: oy)
 
-                    let nx = Float(ox / maxTravel)
-                    let ny = Float(oy / maxTravel)
-                    if isAttackAimStick {
-                        if dist < 6.0 {
-                            // Tap/hold center -> attack along current facing direction
-                            brotato_bridge_inject_joy_axis(0, axisX, BrotatoStickTracker.lastMoveX)
-                            brotato_bridge_inject_joy_axis(0, axisY, BrotatoStickTracker.lastMoveY)
+                        let nx = Float(ox / travel)
+                        let ny = Float(oy / travel)
+                        if isAttackAimStick {
+                            if dist < 6.0 {
+                                // Press & hold center -> fire immediately along facing direction
+                                brotato_bridge_inject_joy_axis(0, axisX, BrotatoStickTracker.lastMoveX)
+                                brotato_bridge_inject_joy_axis(0, axisY, BrotatoStickTracker.lastMoveY)
+                            } else {
+                                // Drag -> 360° manual aim & attack vector
+                                let mag = max(0.001, hypot(nx, ny))
+                                let outX = (mag < 0.35) ? (nx / mag) * 0.65 : nx
+                                let outY = (mag < 0.35) ? (ny / mag) * 0.65 : ny
+                                brotato_bridge_inject_joy_axis(0, axisX, outX)
+                                brotato_bridge_inject_joy_axis(0, axisY, outY)
+                            }
                         } else {
-                            // Drag -> 360° manual aim & attack vector
-                            let mag = max(0.001, hypot(nx, ny))
-                            let outX = (mag < 0.35) ? (nx / mag) * 0.65 : nx
-                            let outY = (mag < 0.35) ? (ny / mag) * 0.65 : ny
+                            let outX = abs(nx) < 0.08 ? 0 : nx
+                            let outY = abs(ny) < 0.08 ? 0 : ny
+                            if hypot(outX, outY) > 0.20 {
+                                let inv = 1.0 / hypot(outX, outY)
+                                BrotatoStickTracker.lastMoveX = outX * inv
+                                BrotatoStickTracker.lastMoveY = outY * inv
+                            }
                             brotato_bridge_inject_joy_axis(0, axisX, outX)
                             brotato_bridge_inject_joy_axis(0, axisY, outY)
                         }
-                    } else {
-                        let outX = abs(nx) < 0.08 ? 0 : nx
-                        let outY = abs(ny) < 0.08 ? 0 : ny
-                        if hypot(outX, outY) > 0.20 {
-                            let inv = 1.0 / hypot(outX, outY)
-                            BrotatoStickTracker.lastMoveX = outX * inv
-                            BrotatoStickTracker.lastMoveY = outY * inv
+                    },
+                    onEnd: {
+                        withAnimation(.spring(response: 0.14, dampingFraction: 0.74)) {
+                            knobOffset = .zero
+                            isActive = false
                         }
-                        brotato_bridge_inject_joy_axis(0, axisX, outX)
-                        brotato_bridge_inject_joy_axis(0, axisY, outY)
+                        brotato_bridge_inject_joy_axis(0, axisX, 0)
+                        brotato_bridge_inject_joy_axis(0, axisY, 0)
                     }
-                }
-                .onEnded { _ in
-                    isDragging = false
-                    knobOffset = .zero
-                    brotato_bridge_inject_joy_axis(0, axisX, 0)
-                    brotato_bridge_inject_joy_axis(0, axisY, 0)
-                }
-        )
+                )
+            }
+        }
+        .onDisappear {
+            if isInteractive {
+                knobOffset = .zero
+                isActive = false
+                brotato_bridge_inject_joy_axis(0, axisX, 0)
+                brotato_bridge_inject_joy_axis(0, axisY, 0)
+            }
+        }
     }
 }
 
-private struct BrotatoActionButtonView: View {
+/// Unified wooden cross silhouette for 8-way D-Pad
+private struct BrotatoWoodCrossShape: Shape {
+    var armRatio: CGFloat = 0.35
+    var corner: CGFloat = 7
+
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let armW = w * armRatio
+        let armH = h * armRatio
+        let x0 = (w - armW) * 0.5
+        let y0 = (h - armH) * 0.5
+        let c = min(corner, armW * 0.32)
+
+        var p = Path()
+        p.addRoundedRect(in: CGRect(x: 0, y: y0, width: w, height: armH), cornerSize: CGSize(width: c, height: c))
+        p.addRoundedRect(in: CGRect(x: x0, y: 0, width: armW, height: h), cornerSize: CGSize(width: c, height: c))
+        return p
+    }
+}
+
+/// Smooth 8-way slide Stardew wooden D-Pad (sends W/A/S/D + Joy D-Pad + tracks facing vector)
+private struct BrotatoWoodDPadView: View {
+    let size: CGFloat
+    let theme: BrotatoHudTheme
+    let isInteractive: Bool
+
+    @State private var upHeld = false
+    @State private var downHeld = false
+    @State private var leftHeld = false
+    @State private var rightHeld = false
+
+    private func applyDirections(u: Bool, d: Bool, l: Bool, r: Bool) {
+        if u != upHeld {
+            upHeld = u
+            brotato_bridge_inject_key(87, u ? 1 : 0)            // W
+            brotato_bridge_inject_joy_button(0, 12, u ? 1 : 0)  // DPAD_UP
+        }
+        if d != downHeld {
+            downHeld = d
+            brotato_bridge_inject_key(83, d ? 1 : 0)            // S
+            brotato_bridge_inject_joy_button(0, 13, d ? 1 : 0)  // DPAD_DOWN
+        }
+        if l != leftHeld {
+            leftHeld = l
+            brotato_bridge_inject_key(65, l ? 1 : 0)            // A
+            brotato_bridge_inject_joy_button(0, 14, l ? 1 : 0)  // DPAD_LEFT
+        }
+        if r != rightHeld {
+            rightHeld = r
+            brotato_bridge_inject_key(68, r ? 1 : 0)            // D
+            brotato_bridge_inject_joy_button(0, 15, r ? 1 : 0)  // DPAD_RIGHT
+        }
+        let vx: Float = (r ? 1 : 0) - (l ? 1 : 0)
+        let vy: Float = (d ? 1 : 0) - (u ? 1 : 0)
+        let mag = hypot(vx, vy)
+        if mag > 0.1 {
+            BrotatoStickTracker.lastMoveX = vx / mag
+            BrotatoStickTracker.lastMoveY = vy / mag
+        }
+    }
+
+    var body: some View {
+        let center = size * 0.5
+        let arm = size * 0.34
+        let chevronOffset = size * 0.33
+        let chevronSize = max(9, size * 0.115)
+
+        ZStack {
+            BrotatoWoodCrossShape(armRatio: 0.35, corner: max(5, size * 0.065))
+                .fill(
+                    LinearGradient(
+                        colors: [theme.fillTop, theme.fillBottom],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .overlay(
+                    BrotatoWoodCrossShape(armRatio: 0.35, corner: max(5, size * 0.065))
+                        .stroke(theme.outerBorder, lineWidth: 1.8)
+                )
+                .shadow(color: .black.opacity(0.32), radius: 3, x: 0, y: 1.5)
+
+            Circle()
+                .fill(theme.outerBorder.opacity(0.45))
+                .frame(width: arm * 0.36, height: arm * 0.36)
+                .overlay(Circle().stroke(theme.innerRim.opacity(0.5), lineWidth: 0.8))
+
+            Image(systemName: "arrowtriangle.up.fill")
+                .font(.system(size: chevronSize))
+                .foregroundColor(upHeld ? BrotatoButtonAccent.gold.tintColor : theme.primaryText.opacity(0.75))
+                .offset(y: -chevronOffset)
+
+            Image(systemName: "arrowtriangle.down.fill")
+                .font(.system(size: chevronSize))
+                .foregroundColor(downHeld ? BrotatoButtonAccent.gold.tintColor : theme.primaryText.opacity(0.75))
+                .offset(y: chevronOffset)
+
+            Image(systemName: "arrowtriangle.left.fill")
+                .font(.system(size: chevronSize))
+                .foregroundColor(leftHeld ? BrotatoButtonAccent.gold.tintColor : theme.primaryText.opacity(0.75))
+                .offset(x: -chevronOffset)
+
+            Image(systemName: "arrowtriangle.right.fill")
+                .font(.system(size: chevronSize))
+                .foregroundColor(rightHeld ? BrotatoButtonAccent.gold.tintColor : theme.primaryText.opacity(0.75))
+                .offset(x: chevronOffset)
+        }
+        .frame(width: size, height: size)
+        .allowsHitTesting(false)
+        .overlay {
+            if isInteractive {
+                BrotatoDirectTouchPad(
+                    onUpdate: { loc, boundsSize in
+                        let cx = boundsSize.width > 0 ? boundsSize.width * 0.5 : center
+                        let cy = boundsSize.height > 0 ? boundsSize.height * 0.5 : center
+                        let dx = loc.x - cx
+                        let dy = loc.y - cy
+                        let dead = min(cx, cy) * 0.20
+                        let u = dy < -dead && abs(dy) > abs(dx) * 0.42
+                        let d = dy > dead && abs(dy) > abs(dx) * 0.42
+                        let l = dx < -dead && abs(dx) > abs(dy) * 0.42
+                        let r = dx > dead && abs(dx) > abs(dy) * 0.42
+                        applyDirections(u: u, d: d, l: l, r: r)
+                    },
+                    onEnd: {
+                        applyDirections(u: false, d: false, l: false, r: false)
+                    }
+                )
+            }
+        }
+        .onDisappear {
+            if isInteractive {
+                applyDirections(u: false, d: false, l: false, r: false)
+            }
+        }
+    }
+}
+
+/// Minimalist Stardew wood-styled Face / Shoulder / Mini button (direct UIKit touch)
+private struct BrotatoWoodButtonView: View {
     let item: BrotatoVirtualControlItem
-    let diameter: CGFloat
+    let theme: BrotatoHudTheme
+    let scale: CGFloat
+    let isInteractive: Bool
+    let layoutStore: BrotatoTouchLayoutStore
     @State private var isPressed = false
 
-    var body: some View {
-        let action = item.action ?? .confirm
-        let accent = action.accentColor
-        ZStack {
-            Circle()
-                .fill(isPressed ? accent.opacity(0.62) : Color.black.opacity(0.34))
-                .overlay(
-                    Circle()
-                        .stroke(accent.opacity(isPressed ? 0.96 : 0.60), lineWidth: 1.5)
-                )
-                .frame(width: diameter, height: diameter)
+    private var accentColor: Color {
+        item.accent.tintColor
+    }
 
-            VStack(spacing: 1) {
-                Image(systemName: action.iconName)
-                    .font(.system(size: diameter * 0.27, weight: .bold))
-                Text(item.label)
-                    .font(.system(size: max(8.5, diameter * 0.19), weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+    var body: some View {
+        let base = item.kind.baseSize
+        let w = base.width * scale
+        let h = base.height * scale
+
+        buttonContent(w: w, h: h)
+            .scaleEffect(isPressed ? 0.91 : 1.0)
+            .animation(.easeOut(duration: 0.08), value: isPressed)
+            .allowsHitTesting(false)
+            .overlay {
+                if isInteractive {
+                    BrotatoDirectTouchPad(
+                        circular: item.kind == .faceButton,
+                        onUpdate: { _, _ in
+                            if !isPressed {
+                                isPressed = true
+                                layoutStore.fireLightHaptic()
+                                item.action.trigger(pressed: true)
+                            }
+                        },
+                        onEnd: {
+                            if isPressed {
+                                isPressed = false
+                                item.action.trigger(pressed: false)
+                            }
+                        }
+                    )
+                }
             }
-            .foregroundColor(Color.white.opacity(0.94))
+            .onDisappear {
+                if isInteractive && isPressed {
+                    isPressed = false
+                    item.action.trigger(pressed: false)
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func buttonContent(w: CGFloat, h: CGFloat) -> some View {
+        switch item.kind {
+        case .faceButton:
+            faceButtonView(w: w, h: h)
+        case .shoulderButton:
+            shoulderButtonView(w: w, h: h)
+        case .miniButton, .moveJoystick, .aimAttackJoystick, .dpad:
+            miniButtonView(w: w, h: h)
         }
-        .scaleEffect(isPressed ? 0.92 : 1.0)
+    }
+
+    private func faceButtonView(w: CGFloat, h: CGFloat) -> some View {
+        let rimColor = (item.accent == .wood ? theme.innerRim : accentColor.opacity(theme == .parchmentLight ? 0.72 : 0.68))
+        let fillGrad = isPressed
+            ? LinearGradient(colors: [theme.pressedFill, theme.pressedFill], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [theme.fillTop, theme.fillBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
+        return ZStack {
+            Circle()
+                .fill(fillGrad)
+                .overlay(Circle().stroke(theme.outerBorder, lineWidth: 2.0))
+                .overlay(Circle().inset(by: 2.2).stroke(rimColor, lineWidth: 1.35))
+                .shadow(color: .black.opacity(0.30), radius: 3, x: 0, y: 1.5)
+
+            VStack(spacing: 0) {
+                if let sym = item.symbolName, !sym.isEmpty {
+                    Image(systemName: sym)
+                        .font(.system(size: max(13, h * 0.34), weight: .bold))
+                        .foregroundColor(theme.primaryText)
+                } else {
+                    Text(item.label)
+                        .font(.system(size: max(13, h * (item.sublabel.isEmpty ? 0.34 : 0.31)), weight: .heavy, design: .rounded))
+                        .foregroundColor(item.accent == .wood || theme == .parchmentLight ? theme.primaryText : accentColor.opacity(0.96))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.65)
+                }
+                if !item.sublabel.isEmpty {
+                    Text(item.sublabel)
+                        .font(.system(size: max(8.5, h * 0.165), weight: .semibold))
+                        .foregroundColor(theme.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+        .frame(width: w, height: h)
         .contentShape(Circle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                    if !isPressed {
-                        isPressed = true
-                        action.send(pressed: true)
+    }
+
+    private func shoulderButtonView(w: CGFloat, h: CGFloat) -> some View {
+        let corner = max(7, h * 0.32)
+        let rimColor = (item.accent == .wood ? theme.innerRim : accentColor.opacity(0.62))
+        let fillGrad = isPressed
+            ? LinearGradient(colors: [theme.pressedFill, theme.pressedFill], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [theme.fillTop, theme.fillBottom], startPoint: .top, endPoint: .bottom)
+        return ZStack {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(fillGrad)
+                .overlay(
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .stroke(theme.outerBorder, lineWidth: 1.8)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: max(5, corner - 1.8), style: .continuous)
+                        .inset(by: 1.8)
+                        .stroke(rimColor, lineWidth: 1.0)
+                )
+                .shadow(color: .black.opacity(0.28), radius: 2.5, x: 0, y: 1.2)
+
+            HStack(spacing: 4) {
+                if let sym = item.symbolName, !sym.isEmpty {
+                    Image(systemName: sym)
+                        .font(.system(size: max(11, h * 0.38), weight: .bold))
+                        .foregroundColor(theme.primaryText)
+                }
+                Text(item.label)
+                    .font(.system(size: max(11, h * 0.38), weight: .heavy, design: .rounded))
+                    .foregroundColor(theme.primaryText)
+                    .lineLimit(1)
+                if !item.sublabel.isEmpty {
+                    Text(item.sublabel)
+                        .font(.system(size: max(9, h * 0.28), weight: .medium))
+                        .foregroundColor(theme.secondaryText)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+        .frame(minWidth: w, minHeight: h, maxHeight: h)
+        .fixedSize(horizontal: true, vertical: false)
+        .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+    }
+
+    private func miniButtonView(w: CGFloat, h: CGFloat) -> some View {
+        let corner = max(6, h * 0.28)
+        let rimColor = (item.accent == .wood ? theme.innerRim : accentColor.opacity(0.58))
+        let fillGrad = isPressed
+            ? LinearGradient(colors: [theme.pressedFill, theme.pressedFill], startPoint: .top, endPoint: .bottom)
+            : LinearGradient(colors: [theme.fillTop, theme.fillBottom], startPoint: .top, endPoint: .bottom)
+        return ZStack {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(fillGrad)
+                .overlay(
+                    RoundedRectangle(cornerRadius: corner, style: .continuous)
+                        .stroke(theme.outerBorder, lineWidth: 1.5)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: max(4, corner - 1.5), style: .continuous)
+                        .inset(by: 1.5)
+                        .stroke(rimColor, lineWidth: 0.9)
+                )
+                .shadow(color: .black.opacity(0.26), radius: 2, x: 0, y: 1)
+
+            if let sym = item.symbolName, !sym.isEmpty {
+                Image(systemName: sym)
+                    .font(.system(size: max(11, h * 0.42), weight: .bold))
+                    .foregroundColor(theme.primaryText)
+                    .padding(.horizontal, 8)
+            } else {
+                Text(item.label)
+                    .font(.system(size: max(10.5, h * 0.38), weight: .bold, design: .rounded))
+                    .foregroundColor(theme.primaryText)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+            }
+        }
+        .frame(minWidth: w, minHeight: h, maxHeight: h)
+        .fixedSize(horizontal: true, vertical: false)
+        .contentShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+    }
+}
+
+// ---- Live On-Screen Visual Custom Layout Editor (ported from StardewValley-iOS) ----
+
+private enum BrotatoEditorDropdown {
+    case none
+    case theme
+    case preset
+}
+
+private struct BrotatoLayoutEditorOverlayView: View {
+    @ObservedObject var hostState: BrotatoOverlayState
+    @ObservedObject var settingsStore: BrotatoSettingsStore
+    @ObservedObject var layoutStore: BrotatoTouchLayoutStore
+    let canvasSize: CGSize
+
+    @State private var selectedId: String? = nil
+    @State private var activeDropdown: BrotatoEditorDropdown = .none
+
+    private var selectedControl: BrotatoVirtualControlItem? {
+        guard let id = selectedId else { return nil }
+        return layoutStore.controls.first(where: { $0.id == id })
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.24)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    activeDropdown = .none
+                    selectedId = nil
+                }
+
+            if layoutStore.snapToGrid {
+                Canvas { ctx, size in
+                    let stepX = size.width * 0.05
+                    let stepY = size.height * 0.05
+                    var path = Path()
+                    var x: CGFloat = stepX
+                    while x < size.width {
+                        path.move(to: CGPoint(x: x, y: 0))
+                        path.addLine(to: CGPoint(x: x, y: size.height))
+                        x += stepX
+                    }
+                    var y: CGFloat = stepY
+                    while y < size.height {
+                        path.move(to: CGPoint(x: 0, y: y))
+                        path.addLine(to: CGPoint(x: size.width, y: y))
+                        y += stepY
+                    }
+                    ctx.stroke(path, with: .color(Color(red: 1.0, green: 0.88, blue: 0.56).opacity(0.16)), lineWidth: 0.6)
+                }
+                .allowsHitTesting(false)
+            }
+
+            ForEach(layoutStore.controls) { item in
+                BrotatoEditableControlNode(
+                    item: item,
+                    isSelected: selectedId == item.id,
+                    theme: layoutStore.theme,
+                    globalScale: CGFloat(settingsStore.settings.hudScale),
+                    globalOpacity: settingsStore.settings.hudOpacity,
+                    canvasSize: canvasSize,
+                    snapToGrid: layoutStore.snapToGrid,
+                    layoutStore: layoutStore,
+                    onSelect: {
+                        activeDropdown = .none
+                        selectedId = item.id
+                    },
+                    onDelete: {
+                        layoutStore.deleteControl(id: item.id)
+                        if selectedId == item.id { selectedId = nil }
+                    }
+                )
+            }
+
+            VStack(spacing: 8) {
+                editorTopBar
+                    .padding(.top, 10)
+                    .padding(.horizontal, 14)
+
+                if activeDropdown == .theme {
+                    themeDropdownCard
+                        .padding(.horizontal, 14)
+                } else if activeDropdown == .preset {
+                    presetDropdownCard
+                        .padding(.horizontal, 14)
+                } else if let sel = selectedControl, sel.normY > 0.62 {
+                    inspectorBar(for: sel)
+                        .padding(.horizontal, 14)
+                }
+
+                Spacer()
+
+                if activeDropdown == .none {
+                    if let sel = selectedControl, sel.normY <= 0.62 {
+                        inspectorBar(for: sel)
+                            .padding(.horizontal, 14)
+                            .padding(.bottom, 10)
+                    } else if selectedControl == nil {
+                        Text("按住拖拽任意按键排版 · 点选按键调大小/改键/删除 · 点左上角「+ 添加」自由新增")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(Color(red: 1.0, green: 0.95, blue: 0.84))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule()
+                                    .fill(Color(red: 0.22, green: 0.13, blue: 0.06).opacity(0.88))
+                                    .overlay(Capsule().stroke(Color(red: 0.92, green: 0.74, blue: 0.36).opacity(0.65), lineWidth: 1))
+                            )
+                            .padding(.bottom, 10)
+                            .allowsHitTesting(false)
                     }
                 }
-                .onEnded { _ in
-                    if isPressed {
-                        isPressed = false
-                        action.send(pressed: false)
+            }
+        }
+        .frame(width: canvasSize.width, height: canvasSize.height)
+        .coordinateSpace(name: "brotatoEditorCanvas")
+    }
+
+    private var editorTopBar: some View {
+        HStack(spacing: 7) {
+            Button {
+                activeDropdown = .none
+                BrotatoOverlayHost.shared.presentEditorSheet(
+                    BrotatoAddControlSheet(layoutStore: layoutStore) { added in
+                        selectedId = added.id
                     }
+                )
+            } label: {
+                Label("添加", systemImage: "plus.circle.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(Color(red: 0.18, green: 0.10, blue: 0.03))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color(red: 0.96, green: 0.78, blue: 0.34)))
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    activeDropdown = (activeDropdown == .theme) ? .none : .theme
                 }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "paintpalette.fill")
+                    Text(layoutStore.theme.displayName)
+                    Image(systemName: activeDropdown == .theme ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(activeDropdown == .theme ? Color(red: 0.20, green: 0.12, blue: 0.04) : Color(red: 1.0, green: 0.94, blue: 0.80))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule()
+                        .fill(activeDropdown == .theme ? Color(red: 0.94, green: 0.78, blue: 0.42) : Color(red: 0.30, green: 0.18, blue: 0.09).opacity(0.9))
+                        .overlay(Capsule().stroke(Color(red: 0.88, green: 0.69, blue: 0.34).opacity(0.6), lineWidth: 1))
+                )
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    activeDropdown = (activeDropdown == .preset) ? .none : .preset
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "square.grid.2x2")
+                    Text("预设")
+                    Image(systemName: activeDropdown == .preset ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(activeDropdown == .preset ? Color(red: 0.20, green: 0.12, blue: 0.04) : Color(red: 1.0, green: 0.94, blue: 0.80))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    Capsule()
+                        .fill(activeDropdown == .preset ? Color(red: 0.94, green: 0.78, blue: 0.42) : Color(red: 0.30, green: 0.18, blue: 0.09).opacity(0.9))
+                        .overlay(Capsule().stroke(Color(red: 0.88, green: 0.69, blue: 0.34).opacity(0.6), lineWidth: 1))
+                )
+            }
+
+            Button {
+                activeDropdown = .none
+                layoutStore.snapToGrid.toggle()
+            } label: {
+                Label("网格", systemImage: "grid")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(layoutStore.snapToGrid ? Color(red: 0.20, green: 0.12, blue: 0.04) : Color(red: 1.0, green: 0.94, blue: 0.80))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(
+                        Capsule()
+                            .fill(layoutStore.snapToGrid ? Color(red: 0.94, green: 0.78, blue: 0.42) : Color(red: 0.30, green: 0.18, blue: 0.09).opacity(0.9))
+                            .overlay(Capsule().stroke(Color(red: 0.88, green: 0.69, blue: 0.34).opacity(0.6), lineWidth: 1))
+                    )
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                activeDropdown = .none
+                layoutStore.persist()
+                hostState.isEditingLayout = false
+                BrotatoDirectTouchUIView.resetAll()
+                hostState.showToast("已保存自定义手柄排版", duration: 2.0)
+            } label: {
+                Label("完成", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color(red: 0.25, green: 0.66, blue: 0.32)))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(red: 0.18, green: 0.11, blue: 0.05).opacity(0.94))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color(red: 0.90, green: 0.72, blue: 0.34).opacity(0.75), lineWidth: 1.2)
+                )
+                .shadow(color: .black.opacity(0.42), radius: 6, x: 0, y: 2)
+        )
+    }
+
+    private var themeDropdownCard: some View {
+        HStack(spacing: 8) {
+            ForEach(BrotatoHudTheme.allCases) { t in
+                let isCurrent = layoutStore.theme == t
+                Button {
+                    layoutStore.theme = t
+                    activeDropdown = .none
+                    hostState.showToast("已切换风格：\(t.displayName)", duration: 1.5)
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(LinearGradient(colors: [t.fillTop, t.fillBottom], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 18, height: 18)
+                            .overlay(Circle().stroke(t.outerBorder, lineWidth: 1.5))
+                        Text(t.displayName)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(isCurrent ? Color(red: 0.18, green: 0.10, blue: 0.03) : Color(red: 1.0, green: 0.95, blue: 0.84))
+                        if isCurrent {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10, weight: .heavy))
+                                .foregroundColor(Color(red: 0.18, green: 0.10, blue: 0.03))
+                        }
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(isCurrent ? Color(red: 0.95, green: 0.78, blue: 0.38) : Color(red: 0.28, green: 0.17, blue: 0.08).opacity(0.92))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color(red: 0.88, green: 0.69, blue: 0.34).opacity(0.65), lineWidth: 1))
+                    )
+                }
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(red: 0.16, green: 0.10, blue: 0.05).opacity(0.95))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(red: 0.92, green: 0.74, blue: 0.36).opacity(0.8), lineWidth: 1.2))
+                .shadow(color: .black.opacity(0.45), radius: 6, x: 0, y: 2)
+        )
+    }
+
+    private var presetDropdownCard: some View {
+        HStack(spacing: 8) {
+            ForEach(BrotatoLayoutPreset.allCases) { p in
+                Button {
+                    layoutStore.applyPreset(p)
+                    selectedId = nil
+                    activeDropdown = .none
+                    hostState.showToast("已切换预设：\(p.displayName)", duration: 1.8)
+                } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p.displayName)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundColor(Color(red: 1.0, green: 0.95, blue: 0.84))
+                            .lineLimit(1)
+                        Text(p.subtitle)
+                            .font(.system(size: 9.5))
+                            .foregroundColor(Color(red: 0.92, green: 0.80, blue: 0.56).opacity(0.85))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: 155, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color(red: 0.28, green: 0.17, blue: 0.08).opacity(0.92))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Color(red: 0.88, green: 0.69, blue: 0.34).opacity(0.65), lineWidth: 1))
+                    )
+                }
+            }
+        }
+        .padding(8)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(red: 0.16, green: 0.10, blue: 0.05).opacity(0.95))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(red: 0.92, green: 0.74, blue: 0.36).opacity(0.8), lineWidth: 1.2))
+                .shadow(color: .black.opacity(0.45), radius: 6, x: 0, y: 2)
+        )
+    }
+
+    private func adjustControl(_ id: String, sizeDelta: Double = 0, opacityDelta: Double = 0) {
+        guard var cur = layoutStore.controls.first(where: { $0.id == id }) else { return }
+        if sizeDelta != 0 {
+            cur.sizeScale = min(1.60, max(0.65, ((cur.sizeScale + sizeDelta) * 20).rounded() / 20))
+        }
+        if opacityDelta != 0 {
+            cur.opacityScale = min(1.0, max(0.35, ((cur.opacityScale + opacityDelta) * 20).rounded() / 20))
+        }
+        layoutStore.updateControl(cur, persistNow: true)
+    }
+
+    private func inspectorBar(for item: BrotatoVirtualControlItem) -> some View {
+        let currentItem = layoutStore.controls.first(where: { $0.id == item.id }) ?? item
+        let sizeBinding = Binding<Double>(
+            get: { layoutStore.controls.first(where: { $0.id == item.id })?.sizeScale ?? item.sizeScale },
+            set: { newVal in
+                guard var cur = layoutStore.controls.first(where: { $0.id == item.id }) else { return }
+                cur.sizeScale = newVal
+                layoutStore.updateControl(cur, persistNow: false)
+            }
+        )
+        let opacityBinding = Binding<Double>(
+            get: { layoutStore.controls.first(where: { $0.id == item.id })?.opacityScale ?? item.opacityScale },
+            set: { newVal in
+                guard var cur = layoutStore.controls.first(where: { $0.id == item.id }) else { return }
+                cur.opacityScale = newVal
+                layoutStore.updateControl(cur, persistNow: false)
+            }
+        )
+
+        return VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                Text(currentItem.sublabel.isEmpty ? currentItem.label : "\(currentItem.label) · \(currentItem.sublabel)")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundColor(Color(red: 1.0, green: 0.94, blue: 0.80))
+                    .lineLimit(1)
+
+                Text(currentItem.action.shortDescription)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(Color(red: 0.96, green: 0.82, blue: 0.46))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color(red: 0.30, green: 0.19, blue: 0.08)))
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    if let latest = layoutStore.controls.first(where: { $0.id == item.id }) {
+                        BrotatoOverlayHost.shared.presentEditorSheet(
+                            BrotatoEditControlSheet(item: latest, layoutStore: layoutStore) {
+                                selectedId = nil
+                            }
+                        )
+                    }
+                } label: {
+                    Label("改键/外观", systemImage: "slider.horizontal.3")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(Color(red: 1.0, green: 0.95, blue: 0.84))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color(red: 0.36, green: 0.24, blue: 0.12)))
+                }
+
+                Button {
+                    layoutStore.deleteControl(id: item.id)
+                    selectedId = nil
+                } label: {
+                    Label("删除", systemImage: "trash.fill")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.red.opacity(0.84)))
+                }
+            }
+
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    Text("大小")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color(red: 1.0, green: 0.94, blue: 0.80))
+                    Button { adjustControl(item.id, sizeDelta: -0.10) } label: {
+                        Image(systemName: "minus.circle.fill").foregroundColor(Color(red: 0.94, green: 0.76, blue: 0.34))
+                    }
+                    Slider(value: sizeBinding, in: 0.65...1.60, step: 0.05) { editing in
+                        if !editing { layoutStore.persist() }
+                    }
+                    .tint(Color(red: 0.94, green: 0.76, blue: 0.34))
+                    .frame(maxWidth: 110)
+                    Button { adjustControl(item.id, sizeDelta: 0.10) } label: {
+                        Image(systemName: "plus.circle.fill").foregroundColor(Color(red: 0.94, green: 0.76, blue: 0.34))
+                    }
+                    Text("\(Int(currentItem.sizeScale * 100))%")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundColor(Color(red: 0.96, green: 0.86, blue: 0.62))
+                        .frame(width: 36)
+                }
+
+                HStack(spacing: 4) {
+                    Text("透明")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Color(red: 1.0, green: 0.94, blue: 0.80))
+                    Button { adjustControl(item.id, opacityDelta: -0.10) } label: {
+                        Image(systemName: "minus.circle.fill").foregroundColor(Color(red: 0.52, green: 0.82, blue: 0.56))
+                    }
+                    Slider(value: opacityBinding, in: 0.35...1.0, step: 0.05) { editing in
+                        if !editing { layoutStore.persist() }
+                    }
+                    .tint(Color(red: 0.52, green: 0.82, blue: 0.56))
+                    .frame(maxWidth: 96)
+                    Button { adjustControl(item.id, opacityDelta: 0.10) } label: {
+                        Image(systemName: "plus.circle.fill").foregroundColor(Color(red: 0.52, green: 0.82, blue: 0.56))
+                    }
+                    Text("\(Int(currentItem.opacityScale * 100))%")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundColor(Color(red: 0.74, green: 0.94, blue: 0.76))
+                        .frame(width: 36)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 580)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(red: 0.18, green: 0.11, blue: 0.05).opacity(0.95))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color(red: 0.95, green: 0.78, blue: 0.38).opacity(0.85), lineWidth: 1.2)
+                )
+                .shadow(color: .black.opacity(0.45), radius: 6, x: 0, y: 2)
         )
     }
 }
 
-// MARK: - Live Drag Layout Editor
-
-private struct BrotatoLayoutEditorView: View {
-    @ObservedObject var hostState: BrotatoOverlayState
-    @ObservedObject var store: BrotatoSettingsStore
+private struct BrotatoEditableControlNode: View {
+    let item: BrotatoVirtualControlItem
+    let isSelected: Bool
+    let theme: BrotatoHudTheme
+    let globalScale: CGFloat
+    let globalOpacity: Double
     let canvasSize: CGSize
-    @State private var selectedId: String?
+    let snapToGrid: Bool
+    let layoutStore: BrotatoTouchLayoutStore
+    let onSelect: () -> Void
+    let onDelete: () -> Void
+
+    @State private var activeCanvasPos: CGPoint? = nil
+    @State private var grabOffset: CGSize? = nil
+    @State private var hasMoved: Bool = false
+
+    private func clampedCanvasPoint(_ raw: CGPoint) -> CGPoint {
+        CGPoint(
+            x: min(canvasSize.width * 0.96, max(canvasSize.width * 0.04, raw.x)),
+            y: min(canvasSize.height * 0.93, max(canvasSize.height * 0.08, raw.y))
+        )
+    }
 
     var body: some View {
-        ZStack {
-            Color.black.opacity(0.42).edgesIgnoringSafeArea(.all)
+        let effScale = max(0.55, min(1.8, globalScale * CGFloat(item.sizeScale)))
+        let savedPos = CGPoint(
+            x: CGFloat(item.normX) * canvasSize.width,
+            y: CGFloat(item.normY) * canvasSize.height
+        )
+        let displayPos = activeCanvasPos ?? savedPos
+        let isDragging = activeCanvasPos != nil
+        let isCircular = (item.kind == .faceButton || item.kind == .moveJoystick || item.kind == .aimAttackJoystick)
+        let cornerRadius: CGFloat = isCircular ? 999 : 12
+        let pctX = Int((displayPos.x / max(1, canvasSize.width) * 100).rounded())
+        let pctY = Int((displayPos.y / max(1, canvasSize.height) * 100).rounded())
 
-            ForEach($store.settings.controls) { $ctrl in
-                if ctrl.visible {
-                    let px = CGFloat(ctrl.normX) * canvasSize.width
-                    let py = CGFloat(ctrl.normY) * canvasSize.height
-                    let isSel = selectedId == ctrl.id
+        controlPreview(effScale: effScale)
+            .opacity(max(0.28, min(1.0, globalOpacity * item.opacityScale)))
+            .allowsHitTesting(false)
+            .padding(6)
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(
+                        isDragging
+                            ? Color(red: 1.0, green: 0.84, blue: 0.34).opacity(0.22)
+                            : (isSelected ? Color(red: 1.0, green: 0.84, blue: 0.34).opacity(0.10) : Color.white.opacity(0.01))
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(
+                        isSelected || isDragging ? Color(red: 1.0, green: 0.84, blue: 0.34) : Color.white.opacity(0.42),
+                        style: StrokeStyle(lineWidth: isDragging ? 2.8 : (isSelected ? 2.2 : 1.1), dash: isDragging ? [] : [5, 3])
+                    )
+                    .allowsHitTesting(false)
+            )
+            .scaleEffect(isDragging ? 1.05 : 1.0)
+            .contentShape(Rectangle())
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .named("brotatoEditorCanvas"))
+                    .onChanged { val in
+                        if grabOffset == nil {
+                            if !isSelected { onSelect() }
+                            grabOffset = CGSize(
+                                width: savedPos.x - val.startLocation.x,
+                                height: savedPos.y - val.startLocation.y
+                            )
+                        }
+                        let dist = hypot(val.location.x - val.startLocation.x, val.location.y - val.startLocation.y)
+                        if dist >= 3 {
+                            hasMoved = true
+                        }
+                        if hasMoved {
+                            let off = grabOffset ?? .zero
+                            let target = CGPoint(x: val.location.x + off.width, y: val.location.y + off.height)
+                            activeCanvasPos = clampedCanvasPoint(target)
+                        }
+                    }
+                    .onEnded { val in
+                        if hasMoved {
+                            let off = grabOffset ?? .zero
+                            let finalPt = clampedCanvasPoint(
+                                CGPoint(x: val.location.x + off.width, y: val.location.y + off.height)
+                            )
+                            var nx = Double(finalPt.x / max(1, canvasSize.width))
+                            var ny = Double(finalPt.y / max(1, canvasSize.height))
+                            nx = min(0.96, max(0.04, nx))
+                            ny = min(0.93, max(0.08, ny))
+                            if snapToGrid {
+                                nx = (nx / 0.02).rounded() * 0.02
+                                ny = (ny / 0.02).rounded() * 0.02
+                            }
+                            var updated = item
+                            updated.normX = nx
+                            updated.normY = ny
+                            layoutStore.updateControl(updated, persistNow: true)
+                        }
+                        activeCanvasPos = nil
+                        grabOffset = nil
+                        hasMoved = false
+                    }
+            )
+            .overlay(alignment: .top) {
+                Text("X \(pctX)% · Y \(pctY)%")
+                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                    .foregroundColor(Color(red: 0.18, green: 0.10, blue: 0.03))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color(red: 0.98, green: 0.82, blue: 0.36)))
+                    .fixedSize()
+                    .offset(y: -22)
+                    .opacity(isDragging ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .overlay(alignment: .topTrailing) {
+                Button(action: onDelete) {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundColor(.red)
+                        .background(Circle().fill(Color.white).frame(width: 15, height: 15))
+                }
+                .offset(x: 7, y: -7)
+                .opacity(isSelected && !isDragging ? 1 : 0)
+                .allowsHitTesting(isSelected && !isDragging)
+            }
+            .position(displayPos)
+            .zIndex(isDragging ? 20 : (isSelected ? 10 : 1))
+    }
 
-                    BrotatoLiveControlView(item: ctrl, globalScale: CGFloat(store.settings.hudScale))
-                        .allowsHitTesting(false)
-                        .overlay(
-                            Circle()
-                                .stroke(isSel ? Color.yellow : Color.white.opacity(0.6), style: StrokeStyle(lineWidth: 2, dash: [5, 3]))
-                        )
-                        .position(x: px, y: py)
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { val in
-                                    selectedId = ctrl.id
-                                    ctrl.normX = max(0.05, min(0.95, Double(val.location.x / max(1, canvasSize.width))))
-                                    ctrl.normY = max(0.08, min(0.93, Double(val.location.y / max(1, canvasSize.height))))
-                                }
-                                .onEnded { _ in
-                                    store.save()
-                                }
-                        )
+    @ViewBuilder
+    private func controlPreview(effScale: CGFloat) -> some View {
+        switch item.kind {
+        case .moveJoystick:
+            BrotatoWoodJoystickView(diameter: item.kind.baseSize.width * effScale, theme: theme, isAttackAimStick: false, isInteractive: false)
+        case .aimAttackJoystick:
+            BrotatoWoodJoystickView(diameter: item.kind.baseSize.width * effScale, theme: theme, isAttackAimStick: true, isInteractive: false)
+        case .dpad:
+            BrotatoWoodDPadView(size: item.kind.baseSize.width * effScale, theme: theme, isInteractive: false)
+        case .faceButton, .shoulderButton, .miniButton:
+            BrotatoWoodButtonView(item: item, theme: theme, scale: effScale, isInteractive: false, layoutStore: layoutStore)
+        }
+    }
+}
+
+// ---- Add Button & Custom PC Key Creator Sheet ------------------------------
+
+struct BrotatoAddControlSheet: View {
+    @ObservedObject var layoutStore: BrotatoTouchLayoutStore
+    var onAdded: (BrotatoVirtualControlItem) -> Void
+
+    @State private var tab = 0
+    @State private var customLabel = "F1"
+    @State private var customSublabel = ""
+    @State private var customKind: BrotatoControlKind = .miniButton
+    @State private var customAccent: BrotatoButtonAccent = .wood
+    @State private var selectedKeyIndex = 26 // F1
+    @State private var selectedModIndex = 0  // None
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 8) {
+                Picker("模式", selection: $tab) {
+                    Text("快捷添加").tag(0)
+                    Text("完全自定义按键").tag(1)
+                    Text("已添加 (\(layoutStore.controls.count))").tag(2)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+
+                if tab == 0 {
+                    quickCatalogList
+                } else if tab == 1 {
+                    customKeyBuilderForm
+                } else {
+                    activeControlsList
+                }
+            }
+            .navigationTitle("添加 / 管理手柄按键")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private var quickCatalogList: some View {
+        List {
+            Section("土豆兄弟核心手柄按键") {
+                ForEach(BrotatoKeyCatalog.gamepadTemplates) { tpl in
+                    templateRow(tpl)
+                }
+            }
+            Section("常用 PC 模组快捷键") {
+                ForEach(BrotatoKeyCatalog.modHotkeyTemplates) { tpl in
+                    templateRow(tpl)
+                }
+            }
+        }
+    }
+
+    private func templateRow(_ tpl: BrotatoControlTemplate) -> some View {
+        Button {
+            let added = layoutStore.addControl(tpl.makeItem())
+            onAdded(added)
+            dismiss()
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(tpl.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.primary)
+                    Text(tpl.detail)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Image(systemName: "plus.circle.fill")
+                    .foregroundColor(.green)
+                    .font(.title3)
+            }
+        }
+    }
+
+    private var customKeyBuilderForm: some View {
+        let keys = BrotatoKeyCatalog.allKeyboardKeys
+        let mods = BrotatoKeyCatalog.modifiers
+        let chosenKey = keys[min(max(0, selectedKeyIndex), keys.count - 1)]
+        let chosenMod = mods[min(max(0, selectedModIndex), mods.count - 1)]
+        let action: BrotatoControlAction = chosenMod.scancode > 0
+            ? .keyCombo(modScancode: chosenMod.scancode, scancode: chosenKey.scancode)
+            : .key(scancode: chosenKey.scancode)
+        let previewItem = BrotatoVirtualControlItem(
+            kind: customKind,
+            label: customLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? chosenKey.name : customLabel,
+            sublabel: customSublabel.trimmingCharacters(in: .whitespacesAndNewlines),
+            accent: customAccent,
+            action: action,
+            normX: 0.5,
+            normY: 0.45
+        )
+
+        return Form {
+            Section("实时星露谷样式预览") {
+                HStack {
+                    Spacer()
+                    BrotatoWoodButtonView(
+                        item: previewItem,
+                        theme: layoutStore.theme,
+                        scale: 1.15,
+                        isInteractive: false,
+                        layoutStore: layoutStore
+                    )
+                    .padding(.vertical, 8)
+                    Spacer()
+                }
+                .listRowBackground(Color(red: 0.24, green: 0.42, blue: 0.22).opacity(0.35))
+            }
+
+            Section("按键外观") {
+                TextField("主文字（如 技能 / F1 / 冲刺）", text: $customLabel)
+                TextField("小副标题（可选，如 菜单 / 大招）", text: $customSublabel)
+                Picker("外观形状", selection: $customKind) {
+                    Text("简约小键").tag(BrotatoControlKind.miniButton)
+                    Text("手柄圆键").tag(BrotatoControlKind.faceButton)
+                    Text("肩键条").tag(BrotatoControlKind.shoulderButton)
+                }
+                .pickerStyle(.segmented)
+                Picker("配色点缀", selection: $customAccent) {
+                    ForEach(BrotatoButtonAccent.allCases) { a in
+                        Text(a.displayName).tag(a)
+                    }
                 }
             }
 
-            VStack {
-                HStack(spacing: 10) {
-                    Text("拖动按键自定义布局")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.white)
-                    Spacer()
-                    ForEach(BrotatoLayoutPreset.allCases) { p in
-                        Button(p.shortTitle) {
-                            store.applyPreset(p)
-                        }
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(Capsule().fill(Color.white.opacity(0.16)))
-                        .foregroundColor(.white)
+            Section("绑定 PC 键盘按键（支持任意 Mod 热键）") {
+                Picker("主按键", selection: $selectedKeyIndex) {
+                    ForEach(0..<keys.count, id: \.self) { idx in
+                        Text(keys[idx].name).tag(idx)
                     }
-                    Button("完成") {
-                        store.save()
-                        hostState.isEditingLayout = false
-                    }
-                    .font(.system(size: 12, weight: .bold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .background(Capsule().fill(Color(red: 0.90, green: 0.68, blue: 0.26)))
-                    .foregroundColor(.black)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(Color.black.opacity(0.75))
+                .onChange(of: selectedKeyIndex) { newIdx in
+                    let newKeyName = keys[min(max(0, newIdx), keys.count - 1)].name
+                    if customLabel.isEmpty || keys.contains(where: { $0.name == customLabel }) {
+                        customLabel = newKeyName
+                    }
+                }
+                Picker("修饰组合键", selection: $selectedModIndex) {
+                    ForEach(0..<mods.count, id: \.self) { idx in
+                        Text(mods[idx].name).tag(idx)
+                    }
+                }
+            }
 
-                Spacer()
+            Section {
+                Button {
+                    let added = layoutStore.addControl(previewItem)
+                    onAdded(added)
+                    dismiss()
+                } label: {
+                    HStack {
+                        Spacer()
+                        Label("添加到画面", systemImage: "plus.circle.fill")
+                            .font(.headline)
+                        Spacer()
+                    }
+                }
+                .foregroundColor(.green)
+            }
+        }
+    }
+
+    private var activeControlsList: some View {
+        List {
+            if layoutStore.controls.isEmpty {
+                Text("当前画面暂无按键，请切换到「快捷添加」或选择一套预设。")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(layoutStore.controls) { item in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.sublabel.isEmpty ? item.label : "\(item.label) · \(item.sublabel)")
+                                .font(.subheadline.weight(.semibold))
+                            Text("\(item.kind.displayName) · \(item.action.shortDescription)")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            layoutStore.deleteControl(id: item.id)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- Edit Existing Control Sheet (Rename / Restyle / Rebind / Delete) ------
+
+struct BrotatoEditControlSheet: View {
+    @ObservedObject var layoutStore: BrotatoTouchLayoutStore
+    var onDeleted: () -> Void
+
+    @State private var draft: BrotatoVirtualControlItem
+    @State private var actionMode: Int // 0=自定义键盘, 1=确认(A), 2=锁定(X), 3=刷新(Y), 4=禁用(B), 5=返回(Esc), 6=暂停, 7=LB上页, 8=RB下页
+    @State private var selectedKeyIndex: Int
+    @State private var selectedModIndex: Int
+    @Environment(\.dismiss) private var dismiss
+
+    init(item: BrotatoVirtualControlItem, layoutStore: BrotatoTouchLayoutStore, onDeleted: @escaping () -> Void) {
+        self.layoutStore = layoutStore
+        self.onDeleted = onDeleted
+        _draft = State(initialValue: item)
+
+        let keys = BrotatoKeyCatalog.allKeyboardKeys
+        let mods = BrotatoKeyCatalog.modifiers
+        var initMode = 0
+        var initKeyIdx = 0
+        var initModIdx = 0
+
+        switch item.action {
+        case .key(let sc):
+            initMode = 0
+            initKeyIdx = keys.firstIndex(where: { $0.scancode == sc }) ?? 0
+        case .keyCombo(let msc, let sc):
+            initMode = 0
+            initKeyIdx = keys.firstIndex(where: { $0.scancode == sc }) ?? 0
+            initModIdx = mods.firstIndex(where: { $0.scancode == msc }) ?? 0
+        case .confirm: initMode = 1
+        case .selectLock: initMode = 2
+        case .rerollInfo: initMode = 3
+        case .banCancel: initMode = 4
+        case .cancel: initMode = 5
+        case .pause: initMode = 6
+        case .leftPage: initMode = 7
+        case .rightPage: initMode = 8
+        case .moveJoystick, .aimAttackJoystick, .dpad: initMode = 0
+        }
+
+        _actionMode = State(initialValue: initMode)
+        _selectedKeyIndex = State(initialValue: initKeyIdx)
+        _selectedModIndex = State(initialValue: initModIdx)
+    }
+
+    private func resolvedAction() -> BrotatoControlAction {
+        if draft.isDirectionalControl {
+            switch draft.kind {
+            case .dpad: return .dpad
+            case .aimAttackJoystick: return .aimAttackJoystick
+            default: return .moveJoystick
+            }
+        }
+        switch actionMode {
+        case 1: return .confirm
+        case 2: return .selectLock
+        case 3: return .rerollInfo
+        case 4: return .banCancel
+        case 5: return .cancel
+        case 6: return .pause
+        case 7: return .leftPage
+        case 8: return .rightPage
+        default:
+            let keys = BrotatoKeyCatalog.allKeyboardKeys
+            let mods = BrotatoKeyCatalog.modifiers
+            let k = keys[min(max(0, selectedKeyIndex), keys.count - 1)]
+            let m = mods[min(max(0, selectedModIndex), mods.count - 1)]
+            if m.scancode > 0 {
+                return .keyCombo(modScancode: m.scancode, scancode: k.scancode)
+            }
+            return .key(scancode: k.scancode)
+        }
+    }
+
+    var body: some View {
+        let keys = BrotatoKeyCatalog.allKeyboardKeys
+        let mods = BrotatoKeyCatalog.modifiers
+
+        NavigationStack {
+            Form {
+                if !draft.isDirectionalControl {
+                    Section("外观与文字") {
+                        TextField("主文字", text: $draft.label)
+                        TextField("小副标题（可选）", text: $draft.sublabel)
+                        Picker("按键形状", selection: $draft.kind) {
+                            Text("手柄圆键").tag(BrotatoControlKind.faceButton)
+                            Text("肩键条").tag(BrotatoControlKind.shoulderButton)
+                            Text("简约小键").tag(BrotatoControlKind.miniButton)
+                        }
+                        .pickerStyle(.segmented)
+                        Picker("配色点缀", selection: $draft.accent) {
+                            ForEach(BrotatoButtonAccent.allCases) { a in
+                                Text(a.displayName).tag(a)
+                            }
+                        }
+                    }
+
+                    Section("按键功能绑定") {
+                        Picker("功能类型", selection: $actionMode) {
+                            Text("PC 键盘按键 / 组合键").tag(0)
+                            Text("确认 / 购买 (A / Enter)").tag(1)
+                            Text("锁定 / 选择 (X / E)").tag(2)
+                            Text("刷新 / 详情 (Y / F)").tag(3)
+                            Text("禁用 / 返回 (B / R)").tag(4)
+                            Text("返回 / 取消 (Esc / B)").tag(5)
+                            Text("暂停 (Esc / Start)").tag(6)
+                            Text("上一页 (LB)").tag(7)
+                            Text("下一页 (RB)").tag(8)
+                        }
+                        if actionMode == 0 {
+                            Picker("主按键", selection: $selectedKeyIndex) {
+                                ForEach(0..<keys.count, id: \.self) { idx in
+                                    Text(keys[idx].name).tag(idx)
+                                }
+                            }
+                            Picker("修饰组合键", selection: $selectedModIndex) {
+                                ForEach(0..<mods.count, id: \.self) { idx in
+                                    Text(mods[idx].name).tag(idx)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Section("摇杆 / 方向形态") {
+                        Picker("控制形态", selection: $draft.kind) {
+                            Text("移动摇杆").tag(BrotatoControlKind.moveJoystick)
+                            Text("攻击/瞄准摇杆").tag(BrotatoControlKind.aimAttackJoystick)
+                            Text("木纹十字键").tag(BrotatoControlKind.dpad)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+
+                Section("尺寸与透明度") {
+                    VStack(alignment: .leading) {
+                        Text("单独缩放：\(Int(draft.sizeScale * 100))%").font(.caption)
+                        Slider(value: $draft.sizeScale, in: 0.65...1.60, step: 0.05)
+                    }
+                    VStack(alignment: .leading) {
+                        Text("单独透明度：\(Int(draft.opacityScale * 100))%").font(.caption)
+                        Slider(value: $draft.opacityScale, in: 0.35...1.0, step: 0.05)
+                    }
+                }
+
+                Section {
+                    Button(role: .destructive) {
+                        layoutStore.deleteControl(id: draft.id)
+                        onDeleted()
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            Label("删除此按键", systemImage: "trash.fill")
+                            Spacer()
+                        }
+                    }
+                }
+            }
+            .navigationTitle("编辑按键")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("保存") {
+                        var finalItem = draft
+                        if finalItem.isDirectionalControl {
+                            switch finalItem.kind {
+                            case .dpad:
+                                finalItem.label = "十字键"
+                                finalItem.action = .dpad
+                            case .aimAttackJoystick:
+                                finalItem.label = "攻击"
+                                finalItem.accent = .coral
+                                finalItem.action = .aimAttackJoystick
+                            default:
+                                finalItem.label = "移动"
+                                finalItem.action = .moveJoystick
+                            }
+                        } else {
+                            finalItem.action = resolvedAction()
+                            if finalItem.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                finalItem.label = finalItem.action.shortDescription
+                            }
+                            finalItem.symbolName = (actionMode == 6) ? "pause.fill" : nil
+                        }
+                        layoutStore.updateControl(finalItem)
+                        dismiss()
+                    }
+                    .font(.body.bold())
+                }
             }
         }
     }

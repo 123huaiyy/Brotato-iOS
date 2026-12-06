@@ -52,6 +52,7 @@ public struct BrotatoHubSheetView: View {
     @State private var needsRestartHint: Bool = false
 
     @ObservedObject private var settingsStore = BrotatoSettingsStore.shared
+    @ObservedObject private var layoutStore = BrotatoTouchLayoutStore.shared
 
     public init(documentsURL: URL, initialTab: BrotatoHubTab = .mods, onDismiss: @escaping () -> Void, onStartLayoutEdit: @escaping () -> Void) {
         self.documentsURL = documentsURL
@@ -325,35 +326,40 @@ public struct BrotatoHubSheetView: View {
                 }
             }
 
-            Section("简约触控按键（星露谷同款风格）") {
+            Section("星露谷同款简约手柄（UIKit 直连多点触控）") {
+                Picker("手柄外观主题", selection: $layoutStore.theme) {
+                    ForEach(BrotatoHudTheme.allCases) { t in
+                        Text(t.displayName).tag(t)
+                    }
+                }
+                .pickerStyle(.segmented)
+
                 Picker("快捷布局预设", selection: Binding(
-                    get: { BrotatoLayoutPreset(rawValue: settingsStore.settings.activePresetRaw) ?? .fullCombat },
-                    set: { settingsStore.applyPreset($0) }
+                    get: { layoutStore.activePreset },
+                    set: { layoutStore.applyPreset($0) }
                 )) {
                     ForEach(BrotatoLayoutPreset.allCases) { p in
-                        Text(p.title).tag(p)
+                        Text(p.displayName).tag(p)
                     }
                 }
 
                 Button {
                     onStartLayoutEdit()
                 } label: {
-                    Label("进入屏幕实时拖拽自定义键位", systemImage: "hand.draw")
+                    Label("进入可视化布局编辑器（拖拽/缩放/添加/改键/删除）", systemImage: "hand.draw")
                 }
 
+                Toggle("按键轻震动触感反馈", isOn: $layoutStore.hapticsEnabled)
+                Toggle("编辑器网格对齐吸附", isOn: $layoutStore.snapToGrid)
+
                 VStack(alignment: .leading) {
-                    Text("按键透明度：\(Int(settingsStore.settings.hudOpacity * 100))%").font(.caption)
+                    Text("全局按键透明度：\(Int(settingsStore.settings.hudOpacity * 100))%").font(.caption)
                     Slider(value: $settingsStore.settings.hudOpacity, in: 0.25...1.0, step: 0.05) { _ in settingsStore.save() }
                 }
 
                 VStack(alignment: .leading) {
-                    Text("按键缩放：\(Int(settingsStore.settings.hudScale * 100))%").font(.caption)
+                    Text("全局按键缩放：\(Int(settingsStore.settings.hudScale * 100))%").font(.caption)
                     Slider(value: $settingsStore.settings.hudScale, in: 0.7...1.35, step: 0.05) { _ in settingsStore.save() }
-                }
-
-                ForEach($settingsStore.settings.controls) { $ctrl in
-                    Toggle("显示「\(ctrl.label)」", isOn: $ctrl.visible)
-                        .onChange(of: ctrl.visible) { _ in settingsStore.save() }
                 }
             }
 

@@ -3,12 +3,50 @@ import GameController
 import SwiftUI
 import UIKit
 
-public final class BrotatoOverlayState: ObservableObject {
-    @Published public var isHudHidden: Bool = false
-    @Published public var isEditingLayout: Bool = false
-    @Published public var controllerConnected: Bool = false
+/// Landscape-locked hosting controller for modal Mod Manager, Workshop, and Layout Editor sheets.
+private final class BrotatoLandscapeHostingController<Content: View>: UIHostingController<Content> {
+    var onDismiss: (() -> Void)?
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+    override var prefersStatusBarHidden: Bool { true }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if isBeingDismissed || presentingViewController == nil {
+            onDismiss?()
+        }
+    }
+}
+
+/// Isolated live telemetry store so 1-second FPS/RAM updates NEVER rebuild BrotatoRootOverlayView
+/// or interrupt active UIKit multi-touch joystick/button tracking.
+public final class BrotatoTelemetryState: ObservableObject {
+    public static let shared = BrotatoTelemetryState()
+
     @Published public var liveFps: Int = 0
     @Published public var liveMemoryShortText: String = ""
+    @Published public var liveMemoryRatio: Double = 0.0
+
+    private init() {}
+}
+
+public final class BrotatoOverlayState: ObservableObject {
+    @Published public var isHudHidden: Bool = false {
+        didSet {
+            if isHudHidden {
+                BrotatoDirectTouchUIView.resetAll()
+            }
+        }
+    }
+    @Published public var isEditingLayout: Bool = false {
+        didSet {
+            BrotatoOverlayHost.shared.setCaptureAllTouches(isEditingLayout)
+            if isEditingLayout {
+                BrotatoDirectTouchUIView.resetAll()
+            }
+        }
+    }
+    @Published public var controllerConnected: Bool = false
     @Published public var toastMessage: String? = nil
 
     private var toastToken = UUID()
@@ -31,21 +69,28 @@ public final class BrotatoOverlayState: ObservableObject {
     }
 }
 
-/// Pass-through container view that only intercepts touches inside active HUD controls/buttons,
-/// forwarding all other screen touches straight down to GodotView (menus, shop cards, buttons).
+/// Pass-through container view that routes touches inside active HUD controls/buttons to SwiftUI/UIKit
+/// and lets every other touch fall cleanly through to GodotView (menus, shop cards, world taps).
 final class BrotatoPassThroughOverlayView: UIView {
     var hitRects: [CGRect] = []
     var captureAllTouches: Bool = false
 
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        if captureAllTouches { return true }
-        let globalPt = convert(point, to: nil)
-        for r in hitRects {
-            if r.insetBy(dx: -6, dy: -6).contains(globalPt) {
-                return true
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if !captureAllTouches {
+            let globalPt = convert(point, to: nil)
+            var matched = false
+            for r in hitRects {
+                if r.insetBy(dx: -8, dy: -8).contains(globalPt) {
+                    matched = true
+                    break
+                }
+            }
+            if !matched {
+                return nil
             }
         }
-        return false
+        let hit = super.hitTest(point, with: event)
+        return (hit === self) ? nil : hit
     }
 }
 
@@ -57,11 +102,26 @@ public final class BrotatoOverlayHost {
     private weak var godotView: UIView?
     private var overlayContainer: BrotatoPassThroughOverlayView?
     private var overlayHostingVC: UIHostingController<BrotatoRootOverlayView>?
-    private var modalHostingVC: UIHostingController<BrotatoHubSheetView>?
+    private var modalHostingVC: UIViewController?
     private var telemetryTimer: Timer?
     private var documentsURL: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
 
-    private init() {}
+    private init() {
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            BrotatoDirectTouchUIView.resetAll()
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            BrotatoDirectTouchUIView.resetAll()
+        }
+    }
 
     public func setDocumentsURL(_ url: URL) {
         documentsURL = url
@@ -78,11 +138,13 @@ public final class BrotatoOverlayHost {
         let container = BrotatoPassThroughOverlayView(frame: vc.view.bounds)
         container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.backgroundColor = .clear
+        container.isMultipleTouchEnabled = true
 
         let hostVC = UIHostingController(rootView: BrotatoRootOverlayView(hostState: state))
         hostVC.view.backgroundColor = .clear
         hostVC.view.frame = container.bounds
         hostVC.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        hostVC.view.isMultipleTouchEnabled = true
 
         vc.addChild(hostVC)
         container.addSubview(hostVC.view)
@@ -107,9 +169,14 @@ public final class BrotatoOverlayHost {
         overlayContainer?.captureAllTouches = isEditing
     }
 
+    public func setCaptureAllTouches(_ capture: Bool) {
+        overlayContainer?.captureAllTouches = capture
+    }
+
     public func openModManager(initialTab: BrotatoHubTab = .mods) {
         guard let vc = rootVC else { return }
         if modalHostingVC != nil { return }
+        BrotatoDirectTouchUIView.resetAll()
 
         let sheet = BrotatoHubSheetView(
             documentsURL: documentsURL,
@@ -123,14 +190,32 @@ public final class BrotatoOverlayHost {
                 self?.state.isEditingLayout = true
             }
         )
-        let host = UIHostingController(rootView: sheet)
+        let host = BrotatoLandscapeHostingController(rootView: sheet)
         host.modalPresentationStyle = .pageSheet
         if #available(iOS 16.0, *), let sp = host.sheetPresentationController {
             sp.detents = [.large()]
             sp.prefersGrabberVisible = true
         }
+        host.onDismiss = { [weak self] in
+            if self?.modalHostingVC === host {
+                self?.modalHostingVC = nil
+            }
+        }
         modalHostingVC = host
         vc.present(host, animated: true)
+    }
+
+    public func presentEditorSheet<V: View>(_ view: V) {
+        guard let vc = rootVC else { return }
+        let presenter = vc.presentedViewController ?? vc
+        BrotatoDirectTouchUIView.resetAll()
+        let host = BrotatoLandscapeHostingController(rootView: view)
+        host.modalPresentationStyle = .pageSheet
+        if #available(iOS 16.0, *), let sp = host.sheetPresentationController {
+            sp.detents = [.large()]
+            sp.prefersGrabberVisible = true
+        }
+        presenter.present(host, animated: true)
     }
 
     public func openWorkshop(url: String) {
@@ -159,6 +244,7 @@ public final class BrotatoOverlayHost {
         if state.controllerConnected != connected {
             state.controllerConnected = connected
             if connected {
+                BrotatoDirectTouchUIView.resetAll()
                 state.showToast("已连接手柄，自动隐藏虚拟按键")
             }
         }
@@ -166,15 +252,18 @@ public final class BrotatoOverlayHost {
 
     private func startTelemetry() {
         telemetryTimer?.invalidate()
-        telemetryTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            guard let self else { return }
+        telemetryTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { _ in
             let fps = Int(brotato_bridge_get_live_fps())
             var foot: UInt64 = 0
             var avail: UInt64 = 0
             brotato_get_memory_stats(&foot, &avail)
             let mb = Double(foot) / (1024.0 * 1024.0)
-            self.state.liveFps = fps
-            self.state.liveMemoryShortText = String(format: "%.0fM", mb)
+            let total = Double(foot + avail)
+            let ratio = total > 0 ? Double(foot) / total : 0.0
+            let tel = BrotatoTelemetryState.shared
+            tel.liveFps = fps
+            tel.liveMemoryShortText = String(format: "%.0fM", mb)
+            tel.liveMemoryRatio = ratio
         }
     }
 }
