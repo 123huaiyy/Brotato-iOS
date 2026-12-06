@@ -58,8 +58,10 @@ struct AutoCompatTestRunner {
             try! "extends Node\nfunc _init(): pass\n".write(to: inner.appendingPathComponent("mod_main.gd"), atomically: true, encoding: .utf8)
 
             let zipOut = modsDir.appendingPathComponent("Test-Native12.zip")
-            let rels = ["mods-unpacked/Test-Native12/manifest.json", "mods-unpacked/Test-Native12/mod_main.gd"].map { strdup($0) }
-            let srcs = [inner.appendingPathComponent("manifest.json").path, inner.appendingPathComponent("mod_main.gd").path].map { strdup($0) }
+            let relStrs: [String] = ["mods-unpacked/Test-Native12/manifest.json", "mods-unpacked/Test-Native12/mod_main.gd"]
+            let srcStrs: [String] = [inner.appendingPathComponent("manifest.json").path, inner.appendingPathComponent("mod_main.gd").path]
+            let rels = relStrs.map { $0.withCString { strdup($0) } }
+            let srcs = srcStrs.map { $0.withCString { strdup($0) } }
             var err = [CChar](repeating: 0, count: 256)
             let ok = rels.withUnsafeBufferPointer { rb in
                 srcs.withUnsafeBufferPointer { sb in
