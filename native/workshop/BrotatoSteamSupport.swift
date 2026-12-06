@@ -315,7 +315,7 @@ final class SteamSignInModel: ObservableObject {
             return
         }
         signInError = nil
-        refresh()
+        self.refresh()
     }
 }
 
