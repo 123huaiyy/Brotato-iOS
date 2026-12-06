@@ -376,6 +376,25 @@ extern "C" __attribute__((visibility("default"))) void brotato_godot_view_set_fp
 \treturn YES;
 }""",
         """extern "C" void brotato_native_attach_overlay(UIViewController *vc, UIView *godotView);
+extern "C" void brotato_native_request_landscape(UIViewController *vc);
+
+- (void)viewDidAppear:(BOOL)animated {
+\t[super viewDidAppear:animated];
+\tbrotato_native_request_landscape(self);
+}
+
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+\t[super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+\t[coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+\t\t(void)ctx;
+\t\t[self.godotView setNeedsLayout];
+\t\t[self.godotView layoutIfNeeded];
+\t} completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+\t\t(void)ctx;
+\t\t[self.godotView setNeedsLayout];
+\t\t[self.godotView layoutIfNeeded];
+\t}];
+}
 
 - (BOOL)godotViewFinishedSetup:(GodotView *)view {
 \t[self.godotLoadingOverlay removeFromSuperview];
@@ -384,11 +403,65 @@ extern "C" __attribute__((visibility("default"))) void brotato_godot_view_set_fp
 \tif (!s_overlay_attached) {
 \t\ts_overlay_attached = YES;
 \t\tbrotato_native_attach_overlay(self, view);
+\t\tbrotato_native_request_landscape(self);
 \t}
 
 \treturn YES;
 }""",
-        "view_controller.mm: attach SwiftUI overlay after setup",
+        "view_controller.mm: attach SwiftUI overlay & enforce landscape rotation",
+    )
+
+    replace_once(
+        vcm,
+        """- (BOOL)shouldAutorotate {
+\tif (!OSIPhone::get_singleton()) {
+\t\treturn NO;
+\t}
+
+\tswitch (OS::get_singleton()->get_screen_orientation()) {
+\t\tcase OS::SCREEN_SENSOR:
+\t\tcase OS::SCREEN_SENSOR_LANDSCAPE:
+\t\tcase OS::SCREEN_SENSOR_PORTRAIT:
+\t\t\treturn YES;
+\t\tdefault:
+\t\t\treturn NO;
+\t}
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+\tif (!OSIPhone::get_singleton()) {
+\t\treturn UIInterfaceOrientationMaskAll;
+\t}
+
+\tswitch (OS::get_singleton()->get_screen_orientation()) {
+\t\tcase OS::SCREEN_PORTRAIT:
+\t\t\treturn UIInterfaceOrientationMaskPortrait;
+\t\tcase OS::SCREEN_REVERSE_LANDSCAPE:
+\t\t\treturn UIInterfaceOrientationMaskLandscapeRight;
+\t\tcase OS::SCREEN_REVERSE_PORTRAIT:
+\t\t\treturn UIInterfaceOrientationMaskPortraitUpsideDown;
+\t\tcase OS::SCREEN_SENSOR_LANDSCAPE:
+\t\t\treturn UIInterfaceOrientationMaskLandscape;
+\t\tcase OS::SCREEN_SENSOR_PORTRAIT:
+\t\t\treturn UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskPortraitUpsideDown;
+\t\tcase OS::SCREEN_SENSOR:
+\t\t\treturn UIInterfaceOrientationMaskAll;
+\t\tcase OS::SCREEN_LANDSCAPE:
+\t\t\treturn UIInterfaceOrientationMaskLandscapeLeft;
+\t}
+}""",
+        """- (BOOL)shouldAutorotate {
+\treturn YES;
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+\treturn UIInterfaceOrientationMaskLandscape;
+}
+
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
+\treturn UIInterfaceOrientationLandscapeRight;
+}""",
+        "view_controller.mm: unlock full LandscapeLeft/LandscapeRight autorotation",
     )
 
     # 5. app_delegate.mm: LiveContainer fallback if UIScene manifest isn't used
@@ -405,12 +478,25 @@ extern "C" __attribute__((visibility("default"))) void brotato_godot_view_set_fp
 \t// Brotato-iOS: LiveContainer / classic single-window fallback when UIApplicationSceneManifest is absent
 \tNSDictionary *sceneManifest = [[[NSBundle mainBundle] infoDictionary] objectForKey:@"UIApplicationSceneManifest"];
 \tif (!sceneManifest && !self.window) {
-\t\tself.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+\t\tUIWindowScene *activeScene = nil;
+\t\tfor (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+\t\t\tif ([s isKindOfClass:[UIWindowScene class]]) {
+\t\t\t\tUIWindowScene *ws = (UIWindowScene *)s;
+\t\t\t\tif (!activeScene || ws.activationState == UISceneActivationStateForegroundActive) {
+\t\t\t\t\tactiveScene = ws;
+\t\t\t\t}
+\t\t\t}
+\t\t}
+\t\tif (activeScene) {
+\t\t\tself.window = [[UIWindow alloc] initWithWindowScene:activeScene];
+\t\t} else {
+\t\t\tself.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+\t\t}
 \t\t[self createViewController];
 \t}
 
 \treturn TRUE;""",
-        "app_delegate.mm: classic UIWindow fallback for LiveContainer",
+        "app_delegate.mm: LiveContainer UIWindowScene-aware fallback",
     )
 
     # 6. godot_iphone.mm: pre-boot AutoCompat, Brotato.pck resolution, --mods-path / --configs-path, iOS settings
@@ -508,6 +594,10 @@ void brotato_native_get_initial_display_prefs(int *fps_out, int *physics_interp_
 \t\tps->set("display/window/ios/hide_status_bar", true);
 \t\tps->set("display/window/ios/hide_home_indicator", true);
 \t\tps->set("display/window/ios/suppress_ui_gesture", true);
+\t\tps->set("display/window/handheld/orientation", "sensor_landscape");
+\t\tif (OS::get_singleton()) {
+\t\t\tOS::get_singleton()->set_screen_orientation(OS::SCREEN_SENSOR_LANDSCAPE);
+\t\t}
 \t\tint init_fps = 60, init_interp = 1, init_expand = 1;
 \t\tbrotato_native_get_initial_display_prefs(&init_fps, &init_interp, &init_expand);
 \t\tps->set("display/window/stretch/aspect", init_expand ? "expand" : "keep");

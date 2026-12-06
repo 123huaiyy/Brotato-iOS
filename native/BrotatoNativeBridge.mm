@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <mach/mach.h>
+#import <objc/runtime.h>
 #import <os/proc.h>
 #import "BrotatoNativeBridge.h"
 #import "BrotatoSwift-Swift.h"
@@ -9,7 +10,160 @@
 void godot_ios_plugins_initialize() {}
 void godot_ios_plugins_deinitialize() {}
 
+// ---- Landscape Autorotation Enforcement (iOS 16+ & LiveContainer-3.8.14-Ultimate) ----
+
+static Class g_brotato_hooked_delegate_cls = Nil;
+static BOOL g_brotato_orientation_observers_installed = NO;
+static __weak UIViewController *g_brotato_root_vc = nil;
+
+static UIInterfaceOrientationMask brotato_app_supported_orientations_imp(
+    id self, SEL _cmd, UIApplication *application, UIWindow *window)
+{
+    (void)self; (void)_cmd; (void)application; (void)window;
+    return UIInterfaceOrientationMaskLandscape;
+}
+
+static void brotato_install_landscape_delegate_hook(void) {
+    id<UIApplicationDelegate> delegate = [UIApplication sharedApplication].delegate;
+    if (!delegate) return;
+    Class cls = object_getClass(delegate);
+    if (!cls || cls == g_brotato_hooked_delegate_cls) return;
+    SEL sel = @selector(application:supportedInterfaceOrientationsForWindow:);
+    char types[32];
+    snprintf(types, sizeof(types), "%s@:@@", @encode(UIInterfaceOrientationMask));
+    class_replaceMethod(cls, sel, (IMP)brotato_app_supported_orientations_imp, types);
+    g_brotato_hooked_delegate_cls = cls;
+}
+
+static UIWindowScene *brotato_ensure_window_scene(UIWindow *uiWin) {
+    if (uiWin && uiWin.windowScene) return uiWin.windowScene;
+    UIWindowScene *best = nil;
+    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+        if (![s isKindOfClass:[UIWindowScene class]]) continue;
+        UIWindowScene *ws = (UIWindowScene *)s;
+        if (!best || ws.activationState == UISceneActivationStateForegroundActive) {
+            best = ws;
+            if (ws.activationState == UISceneActivationStateForegroundActive) break;
+        }
+    }
+    if (uiWin && !uiWin.windowScene && best) {
+        uiWin.windowScene = best;
+    }
+    return best;
+}
+
+static void brotato_sync_window_bounds_and_layout(UIViewController *vc) {
+    if (!vc) return;
+    UIWindow *win = vc.view.window;
+    UIWindowScene *scene = brotato_ensure_window_scene(win);
+    if (win && scene) {
+        CGRect sb = scene.coordinateSpace.bounds;
+        if (sb.size.width > 0 && sb.size.height > 0 && !CGRectEqualToRect(win.frame, sb)) {
+            win.frame = sb;
+            [win layoutIfNeeded];
+        }
+    }
+    [vc.view setNeedsLayout];
+    [vc.view layoutIfNeeded];
+}
+
+static void brotato_perform_landscape_request(UIViewController *vc, BOOL escalateIfPortrait) {
+    if (!vc) return;
+    g_brotato_root_vc = vc;
+    brotato_install_landscape_delegate_hook();
+
+    if (!g_brotato_orientation_observers_installed) {
+        g_brotato_orientation_observers_installed = YES;
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserverForName:UISceneDidActivateNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification *note) {
+            (void)note;
+            UIViewController *rvc = g_brotato_root_vc;
+            if (rvc) brotato_perform_landscape_request(rvc, YES);
+        }];
+        [nc addObserverForName:UIDeviceOrientationDidChangeNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification *note) {
+            (void)note;
+            UIViewController *rvc = g_brotato_root_vc;
+            if (!rvc) return;
+            UIDeviceOrientation dev = [UIDevice currentDevice].orientation;
+            if (dev == UIDeviceOrientationLandscapeLeft || dev == UIDeviceOrientationLandscapeRight) {
+                if (@available(iOS 16.0, *)) {
+                    [rvc setNeedsUpdateOfSupportedInterfaceOrientations];
+                }
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    brotato_sync_window_bounds_and_layout(rvc);
+                });
+            }
+        }];
+    }
+
+    UIWindow *win = vc.view.window;
+    UIWindowScene *scene = brotato_ensure_window_scene(win);
+
+    if (@available(iOS 16.0, *)) {
+        [vc setNeedsUpdateOfSupportedInterfaceOrientations];
+    }
+
+    BOOL sceneLandscape = (scene != nil) && UIInterfaceOrientationIsLandscape(scene.interfaceOrientation);
+    BOOL winLandscape = (win != nil) && (win.bounds.size.width > win.bounds.size.height);
+    if (sceneLandscape && (!win || winLandscape)) {
+        brotato_sync_window_bounds_and_layout(vc);
+        return;
+    }
+
+    if (@available(iOS 16.0, *)) {
+        if (scene) {
+            UIInterfaceOrientationMask mask = escalateIfPortrait
+                ? UIInterfaceOrientationMaskLandscapeRight
+                : UIInterfaceOrientationMaskLandscape;
+            UIWindowSceneGeometryPreferencesIOS *prefs =
+                [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
+            [scene requestGeometryUpdateWithPreferences:prefs errorHandler:^(NSError *error) {
+                (void)error;
+            }];
+
+            // After rotating out of portrait, immediately re-open both landscape sides (Left <-> Right)
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.20 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIViewController *rvc = g_brotato_root_vc;
+                if (!rvc) return;
+                UIWindow *w2 = rvc.view.window;
+                UIWindowScene *s2 = brotato_ensure_window_scene(w2);
+                BOOL stillPortrait = s2 && !UIInterfaceOrientationIsLandscape(s2.interfaceOrientation);
+                if (stillPortrait && !escalateIfPortrait) {
+                    brotato_perform_landscape_request(rvc, YES);
+                } else {
+                    if (escalateIfPortrait && s2 && UIInterfaceOrientationIsLandscape(s2.interfaceOrientation)) {
+                        // Unlock both LandscapeLeft <-> LandscapeRight after escaping portrait lock
+                        if (@available(iOS 16.0, *)) {
+                            UIWindowSceneGeometryPreferencesIOS *bothLandscape =
+                                [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape];
+                            [s2 requestGeometryUpdateWithPreferences:bothLandscape errorHandler:nil];
+                        }
+                    }
+                    if (@available(iOS 16.0, *)) {
+                        [rvc setNeedsUpdateOfSupportedInterfaceOrientations];
+                    }
+                    brotato_sync_window_bounds_and_layout(rvc);
+                }
+            });
+        }
+    }
+}
+
 extern "C" {
+
+void brotato_native_request_landscape(UIViewController *vc) {
+    @autoreleasepool {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            brotato_perform_landscape_request(vc, NO);
+        });
+    }
+}
 
 void brotato_native_preboot_prepare(const char *documents_dir_utf8,
                                     char *active_mods_dir_out,
